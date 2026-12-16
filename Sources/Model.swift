@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import Combine
+import UniformTypeIdentifiers
 
 // MARK: - Élément de fichier
 
@@ -420,7 +421,13 @@ final class ExplorerModel: ObservableObject {
 
     func selectAll() { selection = Set(displayed.map(\.url)) }
 
+    /// Retire le focus d'un champ texte (recherche, adresse) pour que les raccourcis visent les fichiers.
+    func releaseTextFocus() {
+        if let win = NSApp.keyWindow, win.firstResponder is NSTextView { win.makeFirstResponder(nil) }
+    }
+
     func click(_ item: FileItem, modifiers: NSEvent.ModifierFlags) {
+        releaseTextFocus()
         if modifiers.contains(.command) {
             if selection.contains(item.url) { selection.remove(item.url) } else { selection.insert(item.url) }
             anchor = item.url
@@ -507,28 +514,44 @@ final class ExplorerModel: ObservableObject {
         }
     }
 
-    func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+    /// Dépôt de fichiers glissés (depuis une autre fenêtre, le Finder…) dans `dir` (par défaut le dossier courant).
+    func handleDrop(_ providers: [NSItemProvider], into dir: URL? = nil) -> Bool {
         final class Box: @unchecked Sendable { var urls: [URL] = []; let lock = NSLock() }
         let box = Box()
         let group = DispatchGroup()
-        for p in providers where p.canLoadObject(ofClass: URL.self) {
+        let fileURLType = UTType.fileURL.identifier
+        for p in providers where p.hasItemConformingToTypeIdentifier(fileURLType) {
             group.enter()
-            _ = p.loadObject(ofClass: URL.self) { url, _ in
-                if let url, url.isFileURL { box.lock.lock(); box.urls.append(url); box.lock.unlock() }
+            p.loadDataRepresentation(forTypeIdentifier: fileURLType) { data, _ in
+                if let data, let url = URL(dataRepresentation: data, relativeTo: nil), url.isFileURL {
+                    box.lock.lock(); box.urls.append(url); box.lock.unlock()
+                }
                 group.leave()
             }
         }
         let optionDown = NSEvent.modifierFlags.contains(.option)
         group.notify(queue: .main) { [weak self] in
             Task { @MainActor in
-                guard let self, !box.urls.isEmpty else { return }
-                // Comme sous Windows : même disque = déplacer, autre disque = copier (⌥ force la copie)
-                let destVol = FileOps.volumeID(self.current)
-                let sameVolume = box.urls.allSatisfy { FileOps.volumeID($0)?.isEqual(destVol) ?? false }
-                self.transfer(box.urls, to: self.current, move: sameVolume && !optionDown)
+                guard let self else { return }
+                self.drop(box.urls, into: dir ?? self.current, forceCopy: optionDown)
             }
         }
         return true
+    }
+
+    /// Comme sous Windows : même disque = déplacer, autre disque = copier (⌥ force la copie).
+    func drop(_ urls: [URL], into dir: URL, forceCopy: Bool = false) {
+        guard !urls.isEmpty else { return }
+        let destVol = FileOps.volumeID(dir)
+        let sameVolume = urls.allSatisfy { FileOps.volumeID($0)?.isEqual(destVol) ?? false }
+        transfer(urls, to: dir, move: sameVolume && !forceCopy)
+    }
+
+    /// Fournisseur de glisser pour un fichier : URL de fichier, comprise par le Finder et par nos fenêtres.
+    nonisolated static func dragProvider(for url: URL) -> NSItemProvider {
+        let p = NSItemProvider(object: url as NSURL)
+        p.suggestedName = url.lastPathComponent
+        return p
     }
 
     // MARK: Création, renommage, suppression

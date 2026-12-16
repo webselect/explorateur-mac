@@ -344,29 +344,8 @@ struct SidebarView: View {
             }
         }
         .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            dropInto(p.url, providers)
+            model.handleDrop(providers, into: p.url)
         }
-    }
-
-    private func dropInto(_ dir: URL, _ providers: [NSItemProvider]) -> Bool {
-        let group = DispatchGroup()
-        final class Box: @unchecked Sendable { var urls: [URL] = []; let lock = NSLock() }
-        let box = Box()
-        for p in providers where p.canLoadObject(ofClass: URL.self) {
-            group.enter()
-            _ = p.loadObject(ofClass: URL.self) { url, _ in
-                if let url { box.lock.lock(); box.urls.append(url); box.lock.unlock() }
-                group.leave()
-            }
-        }
-        group.notify(queue: .main) {
-            Task { @MainActor in
-                let destVol = FileOps.volumeID(dir)
-                let same = box.urls.allSatisfy { FileOps.volumeID($0)?.isEqual(destVol) ?? false }
-                model.transfer(box.urls, to: dir, move: same)
-            }
-        }
-        return true
     }
 }
 
@@ -428,7 +407,17 @@ struct DetailsView: View {
             .width(min: 60, ideal: 90)
         } rows: {
             ForEach(model.displayed) { item in
-                TableRow(item).itemProvider { NSItemProvider(contentsOf: item.url) }
+                TableRow(item)
+                    .itemProvider { ExplorerModel.dragProvider(for: item.url) }
+                    .dropDestination(for: URL.self) { urls in
+                        // Déposé sur un dossier : dedans ; sur un fichier : dans le dossier courant
+                        model.drop(urls, into: item.isFolder ? item.url : model.current,
+                                   forceCopy: NSEvent.modifierFlags.contains(.option))
+                    }
+            }
+            // Dépôt entre deux lignes ou sous la liste : la table l'intercepte, on le traite ici
+            .onInsert(of: [.fileURL]) { _, providers in
+                _ = model.handleDrop(providers)
             }
         }
         .alternatingRowBackgrounds(.disabled)
@@ -479,7 +468,10 @@ struct IconsView: View {
                         .contextMenu {
                             ItemMenu(model: model, targets: model.selection.contains(item.url) ? model.selection : [item.url])
                         }
-                        .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
+                        .onDrag { ExplorerModel.dragProvider(for: item.url) }
+                        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+                            model.handleDrop(providers, into: item.isFolder ? item.url : nil)
+                        }
                 }
             }
             .padding(12)
@@ -488,7 +480,7 @@ struct IconsView: View {
         .background(
             Color.clear
                 .contentShape(Rectangle())
-                .onTapGesture { model.selection = [] }
+                .onTapGesture { model.releaseTextFocus(); model.selection = [] }
                 .contextMenu { ItemMenu(model: model, targets: []) }
         )
     }

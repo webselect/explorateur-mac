@@ -37,6 +37,22 @@ final class ExplorerWindowController: NSWindowController, NSWindowDelegate {
 
     required init?(coder: NSCoder) { fatalError("non utilisé") }
 
+    /// Donne le focus à la liste de fichiers (et non au champ de recherche),
+    /// pour que ⌘C / ⌘V / Entrée agissent sur les fichiers.
+    func focusFileList() {
+        guard let win = window, let root = win.contentView else { return }
+        func findTable(_ v: NSView) -> NSTableView? {
+            if let t = v as? NSTableView { return t }
+            for sub in v.subviews { if let t = findTable(sub) { return t } }
+            return nil
+        }
+        if let table = findTable(root) {
+            win.makeFirstResponder(table)
+        } else {
+            win.makeFirstResponder(nil)
+        }
+    }
+
     func windowWillClose(_ notification: Notification) {
         model.stopWatching()
         AppDelegate.shared.windowClosed(self)
@@ -158,6 +174,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         wc.showWindow(nil)
         win.makeKeyAndOrderFront(nil)
         NSApp.activate()
+        // SwiftUI met le focus sur le premier champ texte après la mise en page : on le reprend ensuite
+        for delay in [0.05, 0.3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak wc] in wc?.focusFileList() }
+        }
     }
 
     func windowClosed(_ wc: ExplorerWindowController) {
