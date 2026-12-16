@@ -1,0 +1,66 @@
+# Explorateur pour Mac
+
+Un explorateur de fichiers pour macOS qui reprend l'ergonomie de l'**Explorateur de fichiers de Windows** : barre d'adresse cliquable, barre de commandes, volet « Accès rapide », vue Détails, et surtout le raccourci **⊞ Windows + E** (⌘E sur Mac) pour ouvrir une nouvelle fenêtre de n'importe où.
+
+App native écrite en Swift / SwiftUI, aucune dépendance.
+
+## Fonctionnalités
+
+- **⌘E global** (= touche Windows + E sur un clavier PC) : ouvre une nouvelle fenêtre depuis n'importe quelle app. Chaque appui ouvre une fenêtre de plus.
+- Barre d'adresse en « fil d'Ariane » ; cliquez dans la zone vide (ou ⌘L) pour taper un chemin (`~/Documents`, `/Applications`…). Taper `cmd` ou `terminal` ouvre un Terminal dans le dossier.
+- Précédent / Suivant / Dossier parent / Actualiser.
+- Barre de commandes : Nouveau (dossier, document texte), Couper, Copier, Coller, Renommer, Partager, Supprimer, Trier, Afficher.
+- Volet latéral : Bureau, Téléchargements, Documents, Images, Musique, Vidéos, dossier perso, Applications + disques (« Ce Mac ») avec éjection.
+- Vue **Détails** (colonnes triables : Nom, Modifié le, Type, Taille) et vue **Grandes icônes** avec miniatures.
+- Recherche instantanée dans le dossier ; **Entrée** pour chercher aussi dans les sous-dossiers.
+- Clic droit : Ouvrir, Ouvrir avec…, Ouvrir dans une nouvelle fenêtre / un nouvel onglet, Couper/Copier/Coller, Compresser en ZIP, Copier le chemin, Renommer, Supprimer, Propriétés, Ouvrir dans le Terminal.
+- Couper/Copier/Coller compatibles avec le Finder ; glisser-déposer (même disque = déplacer, autre disque = copier, ⌥ force la copie).
+- Onglets (⌘T), éléments masqués (⇧⌘.), actualisation automatique quand le dossier change.
+- Reste dans la barre des menus quand toutes les fenêtres sont fermées, pour que ⌘E fonctionne toujours. Démarre automatiquement à l'ouverture de session (désactivable).
+
+## Raccourcis
+
+| Windows | Mac (cette app) | Action |
+|---|---|---|
+| Win + E | ⌘E | Nouvelle fenêtre (global) |
+| Ctrl + N | ⌘N | Nouvelle fenêtre au même dossier |
+| Ctrl + T | ⌘T | Nouvel onglet |
+| Ctrl + Maj + N | ⇧⌘N | Nouveau dossier |
+| Entrée | ↩ | Ouvrir |
+| F2 | F2 | Renommer |
+| Suppr | ⌦ ou ⌘⌫ | Placer dans la Corbeille |
+| Alt + ← / → | ⌥← / ⌥→ (ou ⌘[ / ⌘]) | Précédent / Suivant |
+| Retour arrière | ⌫ | Précédent |
+| Alt + ↑ | ⌥↑ | Dossier parent |
+| Ctrl + C / X / V | ⌘C / ⌘X / ⌘V | Copier / Couper / Coller |
+| Ctrl + A | ⌘A | Tout sélectionner |
+| Alt + Entrée | ⌘I | Propriétés |
+| F5 | F5 ou ⌘R | Actualiser |
+| Ctrl + F | ⌘F | Rechercher |
+| Ctrl + L / Alt + D | ⌘L | Modifier l'adresse |
+| — | ⌘Q | Fermer toutes les fenêtres (l'app reste active pour ⌘E) |
+| — | ⌥⌘Q | Quitter complètement |
+
+## Installation
+
+Prérequis : macOS 14 ou plus récent et les outils de développement Xcode (`xcode-select --install`).
+
+```bash
+git clone https://github.com/webselect/explorateur-mac.git
+cd explorateur-mac
+./build.sh --install
+```
+
+L'app est copiée dans `~/Applications/Explorateur.app` puis lancée. Une icône de dossier apparaît dans la barre des menus.
+
+Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS demande l'autorisation : acceptez.
+
+## Notes
+
+- ⌘E est réservé globalement par l'app : dans les autres apps, ⌘E (« Utiliser la sélection pour rechercher ») n'est plus disponible tant qu'Explorateur tourne.
+- Démarrage automatique : un fichier `~/Library/LaunchAgents/io.github.webselect.explorateur.plist` est créé au premier lancement. Pour le désactiver : icône dans la barre des menus → « Ouvrir à l'ouverture de session ».
+- Désinstaller : quitter complètement (⌥⌘Q), puis supprimer `~/Applications/Explorateur.app` et le fichier LaunchAgent ci-dessus.
+
+## Licence
+
+MIT

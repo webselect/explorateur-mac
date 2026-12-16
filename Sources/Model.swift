@@ -1,0 +1,711 @@
+import AppKit
+import SwiftUI
+import Combine
+
+// MARK: - Élément de fichier
+
+struct FileItem: Identifiable, Hashable {
+    let url: URL
+    let name: String
+    let isFolder: Bool      // dossier navigable (les paquets .app sont traités comme des fichiers)
+    let isPackage: Bool
+    let size: Int64         // -1 pour les dossiers
+    let modified: Date
+    let created: Date?
+    let kind: String
+    var id: URL { url }
+
+    static let resourceKeys: [URLResourceKey] = [
+        .isDirectoryKey, .isPackageKey, .fileSizeKey,
+        .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+    ]
+
+    init?(url: URL) {
+        guard let v = try? url.resourceValues(forKeys: Set(FileItem.resourceKeys)) else { return nil }
+        self.url = url
+        name = url.lastPathComponent
+        let isDir = v.isDirectory ?? false
+        isPackage = v.isPackage ?? false
+        isFolder = isDir && !isPackage
+        size = isDir ? -1 : Int64(v.fileSize ?? 0)
+        modified = v.contentModificationDate ?? .distantPast
+        created = v.creationDate
+        kind = isFolder ? "Dossier de fichiers" : (v.localizedTypeDescription ?? "Fichier")
+    }
+
+    static func displayName(for url: URL) -> String {
+        if url.path == "/" {
+            return (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? "Macintosh HD"
+        }
+        return FileManager.default.displayName(atPath: url.path)
+    }
+}
+
+enum SortKey: String, CaseIterable, Identifiable {
+    case name, modified, kind, size
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .name: "Nom"
+        case .modified: "Date de modification"
+        case .kind: "Type"
+        case .size: "Taille"
+        }
+    }
+}
+
+enum ViewMode: String { case details, icons }
+
+final class CancelFlag: @unchecked Sendable { var cancelled = false }
+
+// MARK: - Presse-papiers partagé entre les fenêtres
+
+@MainActor
+final class FileClipboard: ObservableObject {
+    static let shared = FileClipboard()
+    @Published private(set) var cutURLs: Set<URL> = []
+    private var cutChangeCount = -1
+
+    func set(_ urls: [URL], cut: Bool) {
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.writeObjects(urls.map { $0 as NSURL })
+        cutURLs = cut ? Set(urls) : []
+        cutChangeCount = pb.changeCount
+    }
+
+    func read() -> (urls: [URL], isCut: Bool) {
+        let pb = NSPasteboard.general
+        let urls = (pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]) ?? []
+        let isCut = pb.changeCount == cutChangeCount && !cutURLs.isEmpty
+        return (urls, isCut)
+    }
+
+    func clearCut() { cutURLs = [] }
+
+    var hasFiles: Bool {
+        NSPasteboard.general.canReadObject(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true])
+    }
+}
+
+// MARK: - Opérations sur les fichiers (hors thread principal)
+
+enum FileOps {
+    static func uniqueDestination(for name: String, in dir: URL, isDirectory: Bool, copySuffix: Bool) -> URL {
+        let fm = FileManager.default
+        let first = dir.appendingPathComponent(name)
+        if !copySuffix && !fm.fileExists(atPath: first.path) { return first }
+        let ns = name as NSString
+        let ext = isDirectory ? "" : ns.pathExtension
+        let base = ext.isEmpty ? name : ns.deletingPathExtension
+        let stem = copySuffix ? "\(base) - Copie" : base
+        var i = copySuffix ? 1 : 2
+        while true {
+            var candidate = i == 1 ? stem : "\(stem) (\(i))"
+            if !ext.isEmpty { candidate += ".\(ext)" }
+            let url = dir.appendingPathComponent(candidate)
+            if !fm.fileExists(atPath: url.path) { return url }
+            i += 1
+        }
+    }
+
+    /// Copie ou déplace des éléments dans `dir`. Retourne les éléments créés et les erreurs.
+    static func transfer(_ sources: [URL], to dir: URL, move: Bool) -> ([URL], [String]) {
+        var created: [URL] = []
+        var errors: [String] = []
+        let fm = FileManager.default
+        let destDir = dir.standardizedFileURL
+        for src in sources {
+            let s = src.standardizedFileURL
+            let srcParent = s.deletingLastPathComponent().standardizedFileURL
+            if move && srcParent.path == destDir.path { continue }
+            if destDir.path == s.path || destDir.path.hasPrefix(s.path + "/") {
+                errors.append("Impossible de placer « \(s.lastPathComponent) » dans lui-même.")
+                continue
+            }
+            let isDir = (try? s.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            let sameFolder = srcParent.path == destDir.path
+            let dest = uniqueDestination(for: s.lastPathComponent, in: destDir, isDirectory: isDir, copySuffix: !move && sameFolder)
+            do {
+                if move { try fm.moveItem(at: s, to: dest) } else { try fm.copyItem(at: s, to: dest) }
+                created.append(dest)
+            } catch {
+                errors.append("« \(s.lastPathComponent) » : \(error.localizedDescription)")
+            }
+        }
+        return (created, errors)
+    }
+
+    static func load(_ dir: URL, showHidden: Bool) -> ([FileItem], String?) {
+        do {
+            let urls = try FileManager.default.contentsOfDirectory(
+                at: dir, includingPropertiesForKeys: FileItem.resourceKeys,
+                options: showHidden ? [] : [.skipsHiddenFiles])
+            return (urls.compactMap(FileItem.init(url:)), nil)
+        } catch {
+            let ns = error as NSError
+            if ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError {
+                return ([], "Vous n'avez pas l'autorisation d'accéder à ce dossier.")
+            }
+            return ([], error.localizedDescription)
+        }
+    }
+
+    static func search(_ root: URL, query: String, showHidden: Bool, flag: CancelFlag) -> [FileItem] {
+        var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
+        if !showHidden { options.insert(.skipsHiddenFiles) }
+        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: FileItem.resourceKeys, options: options, errorHandler: { _, _ in true }) else { return [] }
+        var results: [FileItem] = []
+        while let u = e.nextObject() as? URL {
+            if flag.cancelled { return [] }
+            if u.lastPathComponent.localizedCaseInsensitiveContains(query), let item = FileItem(url: u) {
+                results.append(item)
+                if results.count >= 3000 { break }
+            }
+        }
+        return results
+    }
+
+    static func folderStats(_ root: URL, flag: CancelFlag) -> (bytes: Int64, files: Int, folders: Int) {
+        let keys: [URLResourceKey] = [.isDirectoryKey, .totalFileAllocatedSizeKey, .fileSizeKey]
+        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [], errorHandler: { _, _ in true }) else { return (0, 0, 0) }
+        var bytes: Int64 = 0, files = 0, folders = 0
+        while let u = e.nextObject() as? URL {
+            if flag.cancelled { break }
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            if v?.isDirectory == true { folders += 1 } else {
+                files += 1
+                bytes += Int64(v?.fileSize ?? v?.totalFileAllocatedSize ?? 0)
+            }
+        }
+        return (bytes, files, folders)
+    }
+
+    static func volumeID(_ url: URL) -> NSObject? {
+        (try? url.resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier as? NSObject
+    }
+}
+
+// MARK: - Modèle d'une fenêtre d'explorateur
+
+@MainActor
+final class ExplorerModel: ObservableObject {
+    @Published private(set) var current: URL
+    @Published private(set) var items: [FileItem] = []
+    @Published private(set) var displayed: [FileItem] = []
+    @Published var selection = Set<URL>()
+    @Published private(set) var backStack: [URL] = []
+    @Published private(set) var forwardStack: [URL] = []
+    @Published var showHidden = UserDefaults.standard.bool(forKey: "showHidden") {
+        didSet { UserDefaults.standard.set(showHidden, forKey: "showHidden"); reload() }
+    }
+    @Published var viewMode = ViewMode(rawValue: UserDefaults.standard.string(forKey: "viewMode") ?? "") ?? .details {
+        didSet { UserDefaults.standard.set(viewMode.rawValue, forKey: "viewMode") }
+    }
+    @Published var sortOrder: [KeyPathComparator<FileItem>] = [KeyPathComparator(\FileItem.name)] {
+        didSet { updateDisplayed() }
+    }
+    @Published var searchText = "" {
+        didSet { if searchText != oldValue { cancelSearch(); updateDisplayed() } }
+    }
+    @Published private(set) var searchResults: [FileItem]? { didSet { updateDisplayed() } }
+    @Published private(set) var isSearching = false
+    @Published private(set) var loadError: String?
+    @Published var alertMessage: String?
+    @Published var renaming: FileItem?
+    @Published var properties: FileItem?
+    @Published var editingAddress = false
+    @Published var searchFocusRequest = 0
+
+    private var loadGeneration = 0
+    private var searchFlag: CancelFlag?
+    private var watcher: DispatchSourceFileSystemObject?
+    private var pendingReload: Task<Void, Never>?
+    private var anchor: URL?
+
+    init(start: URL) {
+        current = start.standardizedFileURL
+        reload()
+        startWatching()
+    }
+
+    var canGoBack: Bool { !backStack.isEmpty }
+    var canGoForward: Bool { !forwardStack.isEmpty }
+    var canGoUp: Bool { current.path != "/" }
+    var isSearchMode: Bool { searchResults != nil }
+
+    // MARK: Navigation
+
+    func navigate(to url: URL, select: URL? = nil) {
+        let url = url.standardizedFileURL
+        guard url != current else { reload(); return }
+        backStack.append(current)
+        forwardStack.removeAll()
+        setCurrent(url, select: select)
+    }
+
+    func goBack() {
+        guard let prev = backStack.popLast() else { return }
+        forwardStack.append(current)
+        setCurrent(prev, select: current)
+    }
+
+    func goForward() {
+        guard let next = forwardStack.popLast() else { return }
+        backStack.append(current)
+        setCurrent(next, select: nil)
+    }
+
+    func goUp() {
+        guard canGoUp else { return }
+        navigate(to: current.deletingLastPathComponent(), select: current)
+    }
+
+    private func setCurrent(_ url: URL, select: URL?) {
+        current = url
+        editingAddress = false
+        if !searchText.isEmpty { searchText = "" }
+        selection = []
+        items = []
+        displayed = []
+        reload(select: select.map { [$0] })
+        startWatching()
+    }
+
+    func goToPath(_ raw: String) {
+        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !s.isEmpty else { return }
+        if ["cmd", "terminal", "powershell"].contains(s.lowercased()) { openTerminal(at: current); return }
+        if s.hasPrefix("file://"), let u = URL(string: s) { s = u.path }
+        s = (s as NSString).expandingTildeInPath
+        let url = s.hasPrefix("/") ? URL(fileURLWithPath: s) : current.appendingPathComponent(s)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
+            alertMessage = "Impossible de trouver « \(raw) ». Vérifiez l'orthographe et réessayez."
+            return
+        }
+        if isDir.boolValue, FileItem(url: url)?.isFolder ?? true {
+            navigate(to: url)
+        } else {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    // MARK: Chargement
+
+    func reload(select: Set<URL>? = nil, completion: (() -> Void)? = nil) {
+        loadGeneration += 1
+        let gen = loadGeneration
+        let dir = current
+        let hidden = showHidden
+        Task { [weak self] in
+            let (loaded, error) = await Task.detached(priority: .userInitiated) {
+                FileOps.load(dir, showHidden: hidden)
+            }.value
+            guard let self, gen == self.loadGeneration else { return }
+            self.items = loaded
+            self.loadError = error
+            let valid = Set(loaded.map(\.url))
+            if let select { self.selection = select.intersection(valid) }
+            else if !self.isSearchMode { self.selection = self.selection.intersection(valid) }
+            self.updateDisplayed()
+            completion?()
+        }
+    }
+
+    private func scheduleReload() {
+        pendingReload?.cancel()
+        pendingReload = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            self?.reload()
+        }
+    }
+
+    func startWatching() {
+        stopWatching()
+        let fd = Darwin.open(current.path, O_EVTONLY)
+        guard fd >= 0 else { return }
+        let src = DispatchSource.makeFileSystemObjectSource(fileDescriptor: fd, eventMask: [.write, .delete, .rename], queue: .main)
+        src.setEventHandler { [weak self] in
+            Task { @MainActor in self?.scheduleReload() }
+        }
+        src.setCancelHandler { close(fd) }
+        src.resume()
+        watcher = src
+    }
+
+    func stopWatching() {
+        watcher?.cancel()
+        watcher = nil
+        searchFlag?.cancelled = true
+    }
+
+    // MARK: Tri et affichage
+
+    var sortKey: SortKey {
+        guard let kp = sortOrder.first?.keyPath else { return .name }
+        if kp == \FileItem.modified as PartialKeyPath<FileItem> { return .modified }
+        if kp == \FileItem.kind as PartialKeyPath<FileItem> { return .kind }
+        if kp == \FileItem.size as PartialKeyPath<FileItem> { return .size }
+        return .name
+    }
+
+    var sortAscending: Bool { (sortOrder.first?.order ?? .forward) == .forward }
+
+    func setSort(_ key: SortKey, ascending: Bool) {
+        let o: SortOrder = ascending ? .forward : .reverse
+        switch key {
+        case .name: sortOrder = [KeyPathComparator(\FileItem.name, order: o)]
+        case .modified: sortOrder = [KeyPathComparator(\FileItem.modified, order: o)]
+        case .kind: sortOrder = [KeyPathComparator(\FileItem.kind, order: o)]
+        case .size: sortOrder = [KeyPathComparator(\FileItem.size, order: o)]
+        }
+    }
+
+    private func updateDisplayed() {
+        var base = searchResults ?? items
+        if searchResults == nil && !searchText.isEmpty {
+            base = base.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+        }
+        let key = sortKey, asc = sortAscending
+        displayed = base.sorted { a, b in
+            if a.isFolder != b.isFolder { return a.isFolder }
+            let r: ComparisonResult
+            switch key {
+            case .name: r = a.name.localizedStandardCompare(b.name)
+            case .kind: r = a.kind.localizedStandardCompare(b.kind)
+            case .modified: r = a.modified == b.modified ? .orderedSame : (a.modified < b.modified ? .orderedAscending : .orderedDescending)
+            case .size: r = a.size == b.size ? .orderedSame : (a.size < b.size ? .orderedAscending : .orderedDescending)
+            }
+            if r == .orderedSame { return a.name.localizedStandardCompare(b.name) == .orderedAscending }
+            return asc ? r == .orderedAscending : r == .orderedDescending
+        }
+    }
+
+    // MARK: Recherche
+
+    func runRecursiveSearch() {
+        let q = searchText.trimmingCharacters(in: .whitespaces)
+        guard !q.isEmpty else { return }
+        searchFlag?.cancelled = true
+        let flag = CancelFlag()
+        searchFlag = flag
+        isSearching = true
+        let root = current, hidden = showHidden
+        Task { [weak self] in
+            let found = await Task.detached(priority: .userInitiated) {
+                FileOps.search(root, query: q, showHidden: hidden, flag: flag)
+            }.value
+            guard let self, !flag.cancelled else { return }
+            self.selection = []
+            self.searchResults = found
+            self.isSearching = false
+        }
+    }
+
+    private func cancelSearch() {
+        searchFlag?.cancelled = true
+        searchFlag = nil
+        isSearching = false
+        if searchResults != nil { searchResults = nil }
+    }
+
+    // MARK: Sélection
+
+    var selectedURLs: [URL] { displayed.map(\.url).filter { selection.contains($0) } }
+    var selectedItems: [FileItem] { displayed.filter { selection.contains($0.url) } }
+
+    func items(for urls: Set<URL>) -> [FileItem] { displayed.filter { urls.contains($0.url) } }
+
+    func selectAll() { selection = Set(displayed.map(\.url)) }
+
+    func click(_ item: FileItem, modifiers: NSEvent.ModifierFlags) {
+        if modifiers.contains(.command) {
+            if selection.contains(item.url) { selection.remove(item.url) } else { selection.insert(item.url) }
+            anchor = item.url
+        } else if modifiers.contains(.shift), let anchor,
+                  let a = displayed.firstIndex(where: { $0.url == anchor }),
+                  let b = displayed.firstIndex(where: { $0.url == item.url }) {
+            selection = Set(displayed[min(a, b)...max(a, b)].map(\.url))
+        } else {
+            selection = [item.url]
+            anchor = item.url
+        }
+    }
+
+    // MARK: Ouverture
+
+    func openItem(_ item: FileItem) {
+        if item.isFolder { navigate(to: item.url) } else { NSWorkspace.shared.open(item.url) }
+    }
+
+    func open(_ urls: Set<URL>) {
+        let list = items(for: urls)
+        if list.count == 1, let only = list.first { openItem(only); return }
+        for it in list {
+            if it.isFolder { AppDelegate.shared.openWindow(at: it.url) } else { NSWorkspace.shared.open(it.url) }
+        }
+    }
+
+    func openInNewWindow(_ url: URL) { AppDelegate.shared.openWindow(at: url) }
+
+    func openInNewTab(_ url: URL) {
+        AppDelegate.shared.openWindow(at: url, tabbedWith: NSApp.keyWindow)
+    }
+
+    func open(_ url: URL, with app: URL) {
+        NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func chooseAppAndOpen(_ url: URL) {
+        let panel = NSOpenPanel()
+        panel.title = "Choisir une application"
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.allowedContentTypes = [.applicationBundle]
+        panel.canChooseDirectories = false
+        if panel.runModal() == .OK, let app = panel.url { open(url, with: app) }
+    }
+
+    func openTerminal(at dir: URL) {
+        guard let term = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
+        NSWorkspace.shared.open([dir], withApplicationAt: term, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    func showInFinder(_ urls: [URL]) { NSWorkspace.shared.activateFileViewerSelecting(urls) }
+
+    // MARK: Presse-papiers
+
+    func copy(_ urls: [URL], cut: Bool) {
+        guard !urls.isEmpty else { return }
+        FileClipboard.shared.set(urls, cut: cut)
+    }
+
+    func paste(into dir: URL? = nil) {
+        let (urls, isCut) = FileClipboard.shared.read()
+        guard !urls.isEmpty else { return }
+        transfer(urls, to: dir ?? current, move: isCut)
+        if isCut { FileClipboard.shared.clearCut() }
+    }
+
+    func copyPaths(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(urls.map(\.path).joined(separator: "\n"), forType: .string)
+        FileClipboard.shared.clearCut()
+    }
+
+    func transfer(_ sources: [URL], to dest: URL, move: Bool) {
+        Task { [weak self] in
+            let (created, errors) = await Task.detached(priority: .userInitiated) {
+                FileOps.transfer(sources, to: dest, move: move)
+            }.value
+            guard let self else { return }
+            self.reload(select: dest.standardizedFileURL == self.current ? Set(created) : nil)
+            if !errors.isEmpty { self.alertMessage = errors.joined(separator: "\n") }
+        }
+    }
+
+    func handleDrop(_ providers: [NSItemProvider]) -> Bool {
+        final class Box: @unchecked Sendable { var urls: [URL] = []; let lock = NSLock() }
+        let box = Box()
+        let group = DispatchGroup()
+        for p in providers where p.canLoadObject(ofClass: URL.self) {
+            group.enter()
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                if let url, url.isFileURL { box.lock.lock(); box.urls.append(url); box.lock.unlock() }
+                group.leave()
+            }
+        }
+        let optionDown = NSEvent.modifierFlags.contains(.option)
+        group.notify(queue: .main) { [weak self] in
+            Task { @MainActor in
+                guard let self, !box.urls.isEmpty else { return }
+                // Comme sous Windows : même disque = déplacer, autre disque = copier (⌥ force la copie)
+                let destVol = FileOps.volumeID(self.current)
+                let sameVolume = box.urls.allSatisfy { FileOps.volumeID($0)?.isEqual(destVol) ?? false }
+                self.transfer(box.urls, to: self.current, move: sameVolume && !optionDown)
+            }
+        }
+        return true
+    }
+
+    // MARK: Création, renommage, suppression
+
+    func newFolder() {
+        let dest = FileOps.uniqueDestination(for: "Nouveau dossier", in: current, isDirectory: true, copySuffix: false)
+        do {
+            try FileManager.default.createDirectory(at: dest, withIntermediateDirectories: false)
+            reload(select: [dest]) { [weak self] in
+                self?.renaming = self?.items.first { $0.url == dest }
+            }
+        } catch { alertMessage = error.localizedDescription }
+    }
+
+    func newTextFile() {
+        let dest = FileOps.uniqueDestination(for: "Nouveau document texte.txt", in: current, isDirectory: false, copySuffix: false)
+        if FileManager.default.createFile(atPath: dest.path, contents: Data()) {
+            reload(select: [dest]) { [weak self] in
+                self?.renaming = self?.items.first { $0.url == dest }
+            }
+        } else { alertMessage = "Impossible de créer le fichier ici." }
+    }
+
+    func beginRename(_ urls: [URL]) {
+        guard urls.count == 1, let item = items(for: Set(urls)).first else { return }
+        renaming = item
+    }
+
+    func rename(_ item: FileItem, to newName: String) {
+        let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name != item.name else { return }
+        if name.contains("/") || name.contains(":") {
+            alertMessage = "Un nom de fichier ne peut pas contenir les caractères / ou :"
+            return
+        }
+        let fm = FileManager.default
+        let dest = item.url.deletingLastPathComponent().appendingPathComponent(name)
+        do {
+            if name.lowercased() == item.name.lowercased() {
+                // Changement de casse seulement : passer par un nom temporaire
+                let tmp = item.url.deletingLastPathComponent().appendingPathComponent(".renommage-\(UUID().uuidString)")
+                try fm.moveItem(at: item.url, to: tmp)
+                try fm.moveItem(at: tmp, to: dest)
+            } else {
+                if fm.fileExists(atPath: dest.path) {
+                    alertMessage = "Il existe déjà un élément nommé « \(name) » à cet emplacement."
+                    return
+                }
+                try fm.moveItem(at: item.url, to: dest)
+            }
+            reload(select: [dest])
+        } catch {
+            alertMessage = error.localizedDescription
+        }
+    }
+
+    func trash(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        NSWorkspace.shared.recycle(urls) { [weak self] _, error in
+            Task { @MainActor in
+                if let error { self?.alertMessage = error.localizedDescription }
+                self?.reload()
+            }
+        }
+    }
+
+    func compress(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
+        let base = urls.count == 1 ? urls[0].deletingPathExtension().lastPathComponent : "Archive"
+        let dir = current
+        let dest = FileOps.uniqueDestination(for: base + ".zip", in: dir, isDirectory: false, copySuffix: false)
+        let names = urls.map(\.lastPathComponent)
+        Task { [weak self] in
+            let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
+                let p = Process()
+                p.executableURL = URL(fileURLWithPath: "/usr/bin/zip")
+                p.currentDirectoryURL = dir
+                p.arguments = ["-r", "-y", "-q", dest.path] + names
+                do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
+            }.value
+            guard let self else { return }
+            if ok { self.reload(select: [dest]) } else { self.alertMessage = "La compression a échoué." }
+        }
+    }
+
+    func showProperties(_ url: URL) {
+        properties = FileItem(url: url)
+    }
+}
+
+// MARK: - Emplacements de la barre latérale
+
+struct Place: Identifiable, Hashable {
+    let url: URL
+    let name: String
+    let symbol: String
+    let tint: Color
+    var ejectable = false
+    var id: URL { url }
+}
+
+@MainActor
+final class Places: ObservableObject {
+    static let shared = Places()
+    @Published private(set) var volumes: [Place] = []
+    let quickAccess: [Place]
+
+    private init() {
+        let fm = FileManager.default
+        func dir(_ d: FileManager.SearchPathDirectory) -> URL { fm.urls(for: d, in: .userDomainMask)[0] }
+        func place(_ url: URL, _ symbol: String, _ tint: Color) -> Place {
+            Place(url: url.standardizedFileURL, name: FileItem.displayName(for: url), symbol: symbol, tint: tint)
+        }
+        quickAccess = [
+            place(dir(.desktopDirectory), "menubar.dock.rectangle", .teal),
+            place(dir(.downloadsDirectory), "arrow.down.circle.fill", .green),
+            place(dir(.documentDirectory), "doc.text.fill", .blue),
+            place(dir(.picturesDirectory), "photo.fill", .cyan),
+            place(dir(.musicDirectory), "music.note", .orange),
+            place(dir(.moviesDirectory), "film.fill", .purple),
+            place(fm.homeDirectoryForCurrentUser, "house.fill", .yellow),
+            place(URL(fileURLWithPath: "/Applications"), "square.grid.3x3.fill", .indigo),
+        ]
+        refreshVolumes()
+        let nc = NSWorkspace.shared.notificationCenter
+        for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
+            nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.refreshVolumes() }
+            }
+        }
+    }
+
+    func refreshVolumes() {
+        let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeIsRootFileSystemKey]
+        let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
+        volumes = urls.map { u in
+            let v = try? u.resourceValues(forKeys: Set(keys))
+            let isRoot = v?.volumeIsRootFileSystem ?? (u.path == "/")
+            let ejectable = !isRoot && ((v?.volumeIsEjectable ?? false) || (v?.volumeIsRemovable ?? false) || !(v?.volumeIsInternal ?? true))
+            return Place(url: u.standardizedFileURL, name: v?.volumeLocalizedName ?? u.lastPathComponent,
+                         symbol: ejectable ? "externaldrive.fill" : "internaldrive.fill", tint: .gray, ejectable: ejectable)
+        }
+    }
+
+    func eject(_ place: Place) {
+        do { try NSWorkspace.shared.unmountAndEjectDevice(at: place.url) } catch {
+            NSAlert(error: error).runModal()
+        }
+    }
+}
+
+// MARK: - Utilitaires
+
+enum Fmt {
+    static let dateFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.dateStyle = .short
+        f.timeStyle = .short
+        return f
+    }()
+    static func date(_ d: Date?) -> String {
+        guard let d, d != .distantPast else { return "" }
+        return dateFormatter.string(from: d)
+    }
+    static func size(_ bytes: Int64) -> String {
+        bytes < 0 ? "" : ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+    }
+}
+
+@MainActor
+enum IconCache {
+    private static let cache = NSCache<NSString, NSImage>()
+    static func icon(for url: URL) -> NSImage {
+        let key = url.path as NSString
+        if let i = cache.object(forKey: key) { return i }
+        let i = NSWorkspace.shared.icon(forFile: url.path)
+        cache.setObject(i, forKey: key)
+        return i
+    }
+}

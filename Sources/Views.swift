@@ -1,0 +1,796 @@
+import SwiftUI
+import AppKit
+import QuickLookThumbnailing
+import UniformTypeIdentifiers
+
+// MARK: - Fenêtre principale
+
+struct ExplorerView: View {
+    @ObservedObject var model: ExplorerModel
+
+    var body: some View {
+        VStack(spacing: 0) {
+            AddressRow(model: model)
+            Divider()
+            CommandBar(model: model)
+            Divider()
+            HSplitView {
+                SidebarView(model: model)
+                    .frame(minWidth: 160, idealWidth: 210, maxWidth: 340)
+                ContentArea(model: model)
+                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+                    .layoutPriority(1)
+            }
+            Divider()
+            StatusBar(model: model)
+        }
+        .sheet(item: $model.renaming) { item in
+            RenameView(item: item) { newName in model.rename(item, to: newName) }
+        }
+        .sheet(item: $model.properties) { item in
+            PropertiesView(item: item)
+        }
+        .alert("Explorateur", isPresented: Binding(
+            get: { model.alertMessage != nil },
+            set: { if !$0 { model.alertMessage = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(model.alertMessage ?? "")
+        }
+    }
+}
+
+// MARK: - Bouton de barre d'outils avec survol
+
+struct BarButton: View {
+    let symbol: String
+    var title: String? = nil
+    let help: String
+    var disabled = false
+    let action: () -> Void
+    @State private var hover = false
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol)
+                    .font(.system(size: 13))
+                    .frame(width: 18)
+                if let title { Text(title).font(.system(size: 12)) }
+            }
+            .padding(.horizontal, 7)
+            .frame(height: 28)
+            .background(RoundedRectangle(cornerRadius: 5).fill(hover && !disabled ? Color.primary.opacity(0.08) : .clear))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(disabled)
+        .opacity(disabled ? 0.35 : 1)
+        .help(help)
+        .onHover { hover = $0 }
+    }
+}
+
+// MARK: - Ligne d'adresse (navigation + chemin + recherche)
+
+struct AddressRow: View {
+    @ObservedObject var model: ExplorerModel
+
+    var body: some View {
+        HStack(spacing: 4) {
+            BarButton(symbol: "arrow.left", help: "Précédent (⌘[ ou ⌥←)", disabled: !model.canGoBack) { model.goBack() }
+            BarButton(symbol: "arrow.right", help: "Suivant (⌘] ou ⌥→)", disabled: !model.canGoForward) { model.goForward() }
+            BarButton(symbol: "arrow.up", help: "Dossier parent (⌥↑)", disabled: !model.canGoUp) { model.goUp() }
+            BarButton(symbol: "arrow.clockwise", help: "Actualiser (⌘R)") { model.reload() }
+            AddressBar(model: model)
+                .padding(.leading, 4)
+            SearchBox(model: model)
+                .frame(width: 230)
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 6)
+    }
+}
+
+struct AddressBar: View {
+    @ObservedObject var model: ExplorerModel
+    @State private var text = ""
+    @FocusState private var focused: Bool
+
+    private var segments: [(name: String, url: URL)] {
+        var result: [(String, URL)] = []
+        var url = model.current
+        while true {
+            result.append((FileItem.displayName(for: url), url))
+            if url.path == "/" { break }
+            url = url.deletingLastPathComponent()
+        }
+        return result.reversed()
+    }
+
+    private var crumbs: some View {
+        HStack(spacing: 0) {
+            ForEach(Array(segments.enumerated()), id: \.offset) { index, seg in
+                if index > 0 {
+                    Image(systemName: "chevron.right")
+                        .font(.system(size: 9, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 3)
+                }
+                CrumbButton(title: seg.name) { model.navigate(to: seg.url) }
+            }
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            if model.editingAddress {
+                TextField("", text: $text)
+                    .textFieldStyle(.plain)
+                    .font(.system(size: 12))
+                    .focused($focused)
+                    .padding(.horizontal, 8)
+                    .onSubmit { model.editingAddress = false; model.goToPath(text) }
+                    .onExitCommand { model.editingAddress = false }
+                    .onAppear {
+                        text = model.current.path
+                        DispatchQueue.main.async { focused = true }
+                    }
+                    .onChange(of: focused) { _, f in if !f { model.editingAddress = false } }
+            } else {
+                HStack(spacing: 2) {
+                    Image(nsImage: IconCache.icon(for: model.current))
+                        .resizable()
+                        .frame(width: 16, height: 16)
+                        .padding(.leading, 6)
+                    // Aligné à gauche s'il tient, sinon défilable et calé sur le dossier courant
+                    ViewThatFits(in: .horizontal) {
+                        crumbs.fixedSize()
+                        ScrollView(.horizontal, showsIndicators: false) { crumbs }
+                            .defaultScrollAnchor(.trailing)
+                    }
+                    Spacer(minLength: 30)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { model.editingAddress = true }
+            }
+        }
+        .frame(height: 28)
+        .frame(maxWidth: .infinity)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.editingAddress ? Color.accentColor : Color.secondary.opacity(0.3)))
+        .help("Cliquez sur une zone vide pour taper un chemin (⌘L)")
+    }
+}
+
+struct CrumbButton: View {
+    let title: String
+    let action: () -> Void
+    @State private var hover = false
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 12))
+                .lineLimit(1)
+                .padding(.horizontal, 5)
+                .padding(.vertical, 3)
+                .background(RoundedRectangle(cornerRadius: 4).fill(hover ? Color.primary.opacity(0.08) : .clear))
+        }
+        .buttonStyle(.plain)
+        .onHover { hover = $0 }
+    }
+}
+
+struct SearchBox: View {
+    @ObservedObject var model: ExplorerModel
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: 4) {
+            TextField("Rechercher dans \(FileItem.displayName(for: model.current))", text: $model.searchText)
+                .textFieldStyle(.plain)
+                .font(.system(size: 12))
+                .focused($focused)
+                .onSubmit { model.runRecursiveSearch() }
+                .onExitCommand { model.searchText = "" }
+            if model.isSearching {
+                ProgressView().controlSize(.small)
+            } else if !model.searchText.isEmpty {
+                Button { model.searchText = "" } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 28)
+        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(focused ? Color.accentColor : Color.secondary.opacity(0.3)))
+        .onChange(of: model.searchFocusRequest) { _, _ in focused = true }
+    }
+}
+
+// MARK: - Barre de commandes (style Windows 11)
+
+struct CommandBar: View {
+    @ObservedObject var model: ExplorerModel
+    @ObservedObject private var clipboard = FileClipboard.shared
+
+    var body: some View {
+        let sel = model.selectedURLs
+        HStack(spacing: 2) {
+            Menu {
+                Button { model.newFolder() } label: { Label("Dossier", systemImage: "folder.badge.plus") }
+                Button { model.newTextFile() } label: { Label("Document texte", systemImage: "doc.badge.plus") }
+            } label: {
+                Label("Nouveau", systemImage: "plus.circle.fill")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 6)
+
+            Divider().frame(height: 20).padding(.horizontal, 4)
+
+            BarButton(symbol: "scissors", help: "Couper (⌘X)", disabled: sel.isEmpty) { model.copy(sel, cut: true) }
+            BarButton(symbol: "doc.on.doc", help: "Copier (⌘C)", disabled: sel.isEmpty) { model.copy(sel, cut: false) }
+            BarButton(symbol: "doc.on.clipboard", help: "Coller (⌘V)", disabled: !clipboard.hasFiles) { model.paste() }
+            BarButton(symbol: "character.cursor.ibeam", help: "Renommer (F2)", disabled: sel.count != 1) { model.beginRename(sel) }
+            ShareLink(items: sel) {
+                Image(systemName: "square.and.arrow.up").font(.system(size: 13)).frame(width: 18, height: 28).padding(.horizontal, 7)
+            }
+            .buttonStyle(.plain)
+            .disabled(sel.isEmpty)
+            .opacity(sel.isEmpty ? 0.35 : 1)
+            .help("Partager")
+            BarButton(symbol: "trash", help: "Supprimer (⌦ ou ⌘⌫)", disabled: sel.isEmpty) { model.trash(sel) }
+
+            Divider().frame(height: 20).padding(.horizontal, 4)
+
+            Menu {
+                Picker("Trier par", selection: Binding(get: { model.sortKey }, set: { model.setSort($0, ascending: model.sortAscending) })) {
+                    ForEach(SortKey.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Picker("Ordre", selection: Binding(get: { model.sortAscending }, set: { model.setSort(model.sortKey, ascending: $0) })) {
+                    Text("Croissant").tag(true)
+                    Text("Décroissant").tag(false)
+                }
+                .pickerStyle(.inline)
+            } label: {
+                Label("Trier", systemImage: "arrow.up.arrow.down")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 6)
+
+            Menu {
+                Picker("Affichage", selection: $model.viewMode) {
+                    Label("Grandes icônes", systemImage: "square.grid.2x2").tag(ViewMode.icons)
+                    Label("Détails", systemImage: "list.bullet").tag(ViewMode.details)
+                }
+                .pickerStyle(.inline)
+                Divider()
+                Toggle("Éléments masqués", isOn: $model.showHidden)
+            } label: {
+                Label("Afficher", systemImage: model.viewMode == .details ? "list.bullet" : "square.grid.2x2")
+            }
+            .menuStyle(.borderlessButton)
+            .fixedSize()
+            .padding(.horizontal, 6)
+
+            Spacer()
+
+            Menu {
+                Button("Tout sélectionner") { model.selectAll() }
+                Button("Copier le chemin d'accès") { model.copyPaths(sel.isEmpty ? [model.current] : sel) }
+                Divider()
+                Button("Ouvrir dans le Terminal") { model.openTerminal(at: model.current) }
+                Button("Afficher dans le Finder") { model.showInFinder(sel.isEmpty ? [model.current] : sel) }
+                Divider()
+                Button("Propriétés") { model.showProperties(sel.count == 1 ? sel[0] : model.current) }
+            } label: {
+                Image(systemName: "ellipsis")
+            }
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            .padding(.horizontal, 8)
+        }
+        .padding(.horizontal, 6)
+        .frame(height: 36)
+    }
+}
+
+// MARK: - Barre latérale
+
+struct SidebarView: View {
+    @ObservedObject var model: ExplorerModel
+    @ObservedObject private var places = Places.shared
+
+    var body: some View {
+        List(selection: Binding<URL?>(
+            get: { model.current },
+            set: { if let u = $0 { model.navigate(to: u) } })
+        ) {
+            Section("Accès rapide") {
+                ForEach(places.quickAccess) { row($0) }
+            }
+            Section("Ce Mac") {
+                ForEach(places.volumes) { row($0) }
+            }
+        }
+        .listStyle(.sidebar)
+    }
+
+    private func row(_ p: Place) -> some View {
+        Label {
+            Text(p.name).lineLimit(1)
+        } icon: {
+            Image(systemName: p.symbol).foregroundStyle(p.tint)
+        }
+        .tag(p.url)
+        .contextMenu {
+            Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(p.url) }
+            Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(p.url) }
+            Button("Ouvrir dans le Terminal") { model.openTerminal(at: p.url) }
+            Divider()
+            Button("Propriétés") { model.showProperties(p.url) }
+            if p.ejectable {
+                Divider()
+                Button("Éjecter") { places.eject(p) }
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
+            dropInto(p.url, providers)
+        }
+    }
+
+    private func dropInto(_ dir: URL, _ providers: [NSItemProvider]) -> Bool {
+        let group = DispatchGroup()
+        final class Box: @unchecked Sendable { var urls: [URL] = []; let lock = NSLock() }
+        let box = Box()
+        for p in providers where p.canLoadObject(ofClass: URL.self) {
+            group.enter()
+            _ = p.loadObject(ofClass: URL.self) { url, _ in
+                if let url { box.lock.lock(); box.urls.append(url); box.lock.unlock() }
+                group.leave()
+            }
+        }
+        group.notify(queue: .main) {
+            Task { @MainActor in
+                let destVol = FileOps.volumeID(dir)
+                let same = box.urls.allSatisfy { FileOps.volumeID($0)?.isEqual(destVol) ?? false }
+                model.transfer(box.urls, to: dir, move: same)
+            }
+        }
+        return true
+    }
+}
+
+// MARK: - Zone de contenu
+
+struct ContentArea: View {
+    @ObservedObject var model: ExplorerModel
+    @State private var dropTargeted = false
+
+    var body: some View {
+        Group {
+            if let err = model.loadError {
+                ContentUnavailableView("Accès impossible", systemImage: "lock.fill", description: Text(err))
+            } else if model.displayed.isEmpty && !model.isSearching {
+                ContentUnavailableView(
+                    model.searchText.isEmpty ? "Ce dossier est vide." : "Aucun élément ne correspond à votre recherche.",
+                    systemImage: model.searchText.isEmpty ? "folder" : "magnifyingglass")
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .contentShape(Rectangle())
+                .contextMenu { ItemMenu(model: model, targets: []) }
+            } else if model.viewMode == .details {
+                DetailsView(model: model)
+            } else {
+                IconsView(model: model)
+            }
+        }
+        .background(Color(nsColor: .textBackgroundColor))
+        .overlay {
+            if dropTargeted {
+                RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 2).padding(2)
+            }
+        }
+        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { model.handleDrop($0) }
+    }
+}
+
+struct DetailsView: View {
+    @ObservedObject var model: ExplorerModel
+
+    var body: some View {
+        Table(of: FileItem.self, selection: $model.selection, sortOrder: $model.sortOrder) {
+            TableColumn("Nom", value: \.name) { item in
+                NameCell(item: item, showPath: model.isSearchMode)
+            }
+            .width(min: 180, ideal: 320)
+            TableColumn("Modifié le", value: \.modified) { item in
+                Text(Fmt.date(item.modified)).foregroundStyle(.secondary)
+            }
+            .width(min: 100, ideal: 140)
+            TableColumn("Type", value: \.kind) { item in
+                Text(item.kind).foregroundStyle(.secondary).lineLimit(1)
+            }
+            .width(min: 80, ideal: 150)
+            TableColumn("Taille", value: \.size) { item in
+                Text(Fmt.size(item.size))
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .width(min: 60, ideal: 90)
+        } rows: {
+            ForEach(model.displayed) { item in
+                TableRow(item).itemProvider { NSItemProvider(contentsOf: item.url) }
+            }
+        }
+        .alternatingRowBackgrounds(.disabled)
+        .contextMenu(forSelectionType: URL.self) { targets in
+            ItemMenu(model: model, targets: targets)
+        } primaryAction: { targets in
+            model.open(targets)
+        }
+    }
+}
+
+struct NameCell: View {
+    let item: FileItem
+    var showPath = false
+    @ObservedObject private var clipboard = FileClipboard.shared
+
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(nsImage: IconCache.icon(for: item.url))
+                .resizable()
+                .interpolation(.high)
+                .frame(width: 16, height: 16)
+            Text(item.name).lineLimit(1)
+            if showPath {
+                Text(item.url.deletingLastPathComponent().path)
+                    .font(.system(size: 10))
+                    .foregroundStyle(.tertiary)
+                    .lineLimit(1)
+                    .truncationMode(.head)
+            }
+        }
+        .opacity(clipboard.cutURLs.contains(item.url) ? 0.45 : 1)
+    }
+}
+
+struct IconsView: View {
+    @ObservedObject var model: ExplorerModel
+    @ObservedObject private var clipboard = FileClipboard.shared
+
+    var body: some View {
+        ScrollView {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 124), spacing: 6)], spacing: 8) {
+                ForEach(model.displayed) { item in
+                    IconCell(item: item, selected: model.selection.contains(item.url))
+                        .opacity(clipboard.cutURLs.contains(item.url) ? 0.45 : 1)
+                        .onTapGesture(count: 2) { model.openItem(item) }
+                        .simultaneousGesture(TapGesture().onEnded { model.click(item, modifiers: NSEvent.modifierFlags) })
+                        .contextMenu {
+                            ItemMenu(model: model, targets: model.selection.contains(item.url) ? model.selection : [item.url])
+                        }
+                        .onDrag { NSItemProvider(contentsOf: item.url) ?? NSItemProvider() }
+                }
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .background(
+            Color.clear
+                .contentShape(Rectangle())
+                .onTapGesture { model.selection = [] }
+                .contextMenu { ItemMenu(model: model, targets: []) }
+        )
+    }
+}
+
+struct IconCell: View {
+    let item: FileItem
+    let selected: Bool
+    @State private var hover = false
+
+    var body: some View {
+        VStack(spacing: 4) {
+            Thumbnail(url: item.url, size: 64)
+            Text(item.name)
+                .font(.system(size: 11))
+                .lineLimit(2)
+                .multilineTextAlignment(.center)
+                .frame(maxWidth: .infinity)
+        }
+        .padding(6)
+        .frame(width: 108, height: 112, alignment: .top)
+        .background(
+            RoundedRectangle(cornerRadius: 6)
+                .fill(selected ? Color.accentColor.opacity(0.25) : (hover ? Color.primary.opacity(0.06) : .clear))
+        )
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.accentColor.opacity(0.6) : .clear))
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .help(item.name)
+    }
+}
+
+struct Thumbnail: View {
+    let url: URL
+    let size: CGFloat
+    @State private var image: NSImage?
+
+    var body: some View {
+        Image(nsImage: image ?? IconCache.icon(for: url))
+            .resizable()
+            .interpolation(.high)
+            .aspectRatio(contentMode: .fit)
+            .frame(width: size, height: size)
+            .task(id: url) {
+                image = nil
+                let req = QLThumbnailGenerator.Request(
+                    fileAt: url, size: CGSize(width: size, height: size),
+                    scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
+                if let rep = try? await QLThumbnailGenerator.shared.generateBestRepresentation(for: req) {
+                    image = rep.nsImage
+                }
+            }
+    }
+}
+
+// MARK: - Menu contextuel
+
+struct ItemMenu: View {
+    let model: ExplorerModel
+    let targets: Set<URL>
+
+    var body: some View {
+        if targets.isEmpty {
+            Menu("Affichage") {
+                Button("Grandes icônes") { model.viewMode = .icons }
+                Button("Détails") { model.viewMode = .details }
+            }
+            Menu("Trier par") {
+                ForEach(SortKey.allCases) { k in
+                    Button(k.title) { model.setSort(k, ascending: model.sortKey == k ? !model.sortAscending : true) }
+                }
+            }
+            Button("Actualiser") { model.reload() }
+            Divider()
+            Button("Coller") { model.paste() }
+                .disabled(!FileClipboard.shared.hasFiles)
+            Divider()
+            Menu("Nouveau") {
+                Button("Dossier") { model.newFolder() }
+                Button("Document texte") { model.newTextFile() }
+            }
+            Divider()
+            Button("Ouvrir dans le Terminal") { model.openTerminal(at: model.current) }
+            Button("Afficher dans le Finder") { model.showInFinder([model.current]) }
+            Button("Copier le chemin d'accès") { model.copyPaths([model.current]) }
+            Divider()
+            Button("Propriétés") { model.showProperties(model.current) }
+        } else {
+            let list = model.items(for: targets)
+            let urls = list.map(\.url)
+            Button("Ouvrir") { model.open(targets) }
+            if list.count == 1, let it = list.first {
+                if it.isFolder {
+                    Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(it.url) }
+                    Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(it.url) }
+                    Button("Ouvrir dans le Terminal") { model.openTerminal(at: it.url) }
+                } else {
+                    OpenWithMenu(model: model, url: it.url)
+                }
+            }
+            Divider()
+            Button("Couper") { model.copy(urls, cut: true) }
+            Button("Copier") { model.copy(urls, cut: false) }
+            if list.count == 1, let it = list.first, it.isFolder {
+                Button("Coller dans ce dossier") { model.paste(into: it.url) }
+                    .disabled(!FileClipboard.shared.hasFiles)
+            }
+            Divider()
+            Button("Compresser dans un fichier ZIP") { model.compress(urls) }
+            Button("Copier le chemin d'accès") { model.copyPaths(urls) }
+            if list.count == 1 {
+                Button("Renommer") { model.beginRename(urls) }
+            }
+            Button("Supprimer") { model.trash(urls) }
+            Divider()
+            Button("Afficher dans le Finder") { model.showInFinder(urls) }
+            if list.count == 1 {
+                Button("Propriétés") { model.showProperties(urls[0]) }
+            }
+        }
+    }
+}
+
+struct OpenWithMenu: View {
+    let model: ExplorerModel
+    let url: URL
+
+    var body: some View {
+        let def = NSWorkspace.shared.urlForApplication(toOpen: url)
+        let others = NSWorkspace.shared.urlsForApplications(toOpen: url).filter { $0 != def }.prefix(15)
+        Menu("Ouvrir avec") {
+            if let def {
+                appButton(def, suffix: " (par défaut)")
+                Divider()
+            }
+            ForEach(Array(others), id: \.self) { appButton($0) }
+            Divider()
+            Button("Choisir une autre application…") { model.chooseAppAndOpen(url) }
+        }
+    }
+
+    private func appButton(_ app: URL, suffix: String = "") -> some View {
+        Button {
+            model.open(url, with: app)
+        } label: {
+            Label {
+                Text(FileManager.default.displayName(atPath: app.path) + suffix)
+            } icon: {
+                Image(nsImage: NSWorkspace.shared.icon(forFile: app.path))
+            }
+        }
+    }
+}
+
+// MARK: - Barre d'état
+
+struct StatusBar: View {
+    @ObservedObject var model: ExplorerModel
+
+    var body: some View {
+        let n = model.displayed.count
+        let sel = model.selectedItems
+        let selSize = sel.filter { !$0.isFolder }.reduce(Int64(0)) { $0 + max($1.size, 0) }
+        HStack(spacing: 10) {
+            Text("\(n) élément\(n > 1 ? "s" : "")")
+            if !sel.isEmpty {
+                Divider().frame(height: 12)
+                Text("\(sel.count) élément\(sel.count > 1 ? "s" : "") sélectionné\(sel.count > 1 ? "s" : "")")
+                if selSize > 0 { Text(Fmt.size(selSize)) }
+            }
+            if model.isSearching {
+                Divider().frame(height: 12)
+                Text("Recherche dans les sous-dossiers…")
+            } else if !model.searchText.isEmpty && !model.isSearchMode {
+                Divider().frame(height: 12)
+                Text("Appuyez sur Entrée pour chercher aussi dans les sous-dossiers").foregroundStyle(.secondary)
+            }
+            Spacer()
+            ViewToggle(symbol: "list.bullet", active: model.viewMode == .details, help: "Détails") { model.viewMode = .details }
+            ViewToggle(symbol: "square.grid.2x2", active: model.viewMode == .icons, help: "Grandes icônes") { model.viewMode = .icons }
+        }
+        .font(.system(size: 11))
+        .padding(.horizontal, 10)
+        .frame(height: 24)
+    }
+}
+
+struct ViewToggle: View {
+    let symbol: String
+    let active: Bool
+    let help: String
+    let action: () -> Void
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .font(.system(size: 11))
+                .frame(width: 22, height: 18)
+                .background(RoundedRectangle(cornerRadius: 4).fill(active ? Color.accentColor.opacity(0.25) : .clear))
+        }
+        .buttonStyle(.plain)
+        .help(help)
+    }
+}
+
+// MARK: - Feuilles : renommer et propriétés
+
+struct RenameView: View {
+    let item: FileItem
+    let onCommit: (String) -> Void
+    @State private var name: String
+    @FocusState private var focused: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    init(item: FileItem, onCommit: @escaping (String) -> Void) {
+        self.item = item
+        self.onCommit = onCommit
+        _name = State(initialValue: item.name)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 8) {
+                Image(nsImage: IconCache.icon(for: item.url)).resizable().frame(width: 32, height: 32)
+                Text("Renommer").font(.headline)
+            }
+            TextField("Nom", text: $name)
+                .textFieldStyle(.roundedBorder)
+                .focused($focused)
+                .onSubmit(commit)
+                .frame(width: 360)
+            HStack {
+                Spacer()
+                Button("Annuler", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Renommer", action: commit).keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .onAppear {
+            focused = true
+            // Comme sous Windows : sélectionner le nom sans l'extension
+            let ns = item.name as NSString
+            let length = (item.isFolder || ns.pathExtension.isEmpty) ? ns.length : (ns.deletingPathExtension as NSString).length
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                (NSApp.keyWindow?.firstResponder as? NSTextView)?.setSelectedRange(NSRange(location: 0, length: length))
+            }
+        }
+    }
+
+    private func commit() {
+        dismiss()
+        onCommit(name)
+    }
+}
+
+struct PropertiesView: View {
+    let item: FileItem
+    @Environment(\.dismiss) private var dismiss
+    @State private var sizeText = "Calcul en cours…"
+    @State private var contentsText = ""
+    @State private var flag = CancelFlag()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 12) {
+                Image(nsImage: IconCache.icon(for: item.url)).resizable().frame(width: 48, height: 48)
+                Text(item.name).font(.title3.bold()).textSelection(.enabled).lineLimit(2)
+            }
+            Divider()
+            Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
+                row("Type :", item.kind)
+                row("Emplacement :", item.url.deletingLastPathComponent().path)
+                row("Taille :", sizeText)
+                if item.isFolder || item.isPackage { row("Contenu :", contentsText) }
+                Divider().gridCellColumns(2)
+                row("Créé le :", Fmt.date(item.created))
+                row("Modifié le :", Fmt.date(item.modified))
+            }
+            HStack {
+                Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
+                Spacer()
+                Button("OK") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(20)
+        .frame(width: 440)
+        .task {
+            if item.isFolder || item.isPackage {
+                let url = item.url, flag = flag
+                let stats = await Task.detached(priority: .utility) { FileOps.folderStats(url, flag: flag) }.value
+                sizeText = "\(Fmt.size(stats.bytes)) (\(stats.bytes.formatted()) octets)"
+                contentsText = "\(stats.files.formatted()) fichiers, \(stats.folders.formatted()) dossiers"
+            } else {
+                sizeText = "\(Fmt.size(item.size)) (\(item.size.formatted()) octets)"
+            }
+        }
+        .onDisappear { flag.cancelled = true }
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        GridRow {
+            Text(label).foregroundStyle(.secondary).gridColumnAlignment(.trailing)
+            Text(value).textSelection(.enabled).lineLimit(3)
+        }
+    }
+}

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key><string>fr</string>
+	<key>CFBundleExecutable</key><string>Explorateur</string>
+	<key>CFBundleIdentifier</key><string>io.github.webselect.explorateur</string>
+	<key>CFBundleName</key><string>Explorateur</string>
+	<key>CFBundleDisplayName</key><string>Explorateur</string>
+	<key>CFBundleIconFile</key><string>AppIcon</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>1.0</string>
+	<key>CFBundleVersion</key><string>1</string>
+	<key>LSMinimumSystemVersion</key><string>14.0</string>
+	<key>LSUIElement</key><true/>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>NSHumanReadableCopyright</key><string>Licence MIT</string>
+	<key>NSDesktopFolderUsageDescription</key><string>Explorateur affiche le contenu de votre Bureau.</string>
+	<key>NSDocumentsFolderUsageDescription</key><string>Explorateur affiche le contenu de vos Documents.</string>
+	<key>NSDownloadsFolderUsageDescription</key><string>Explorateur affiche le contenu de vos Téléchargements.</string>
+	<key>NSRemovableVolumesUsageDescription</key><string>Explorateur affiche le contenu des disques externes.</string>
+	<key>NSNetworkVolumesUsageDescription</key><string>Explorateur affiche le contenu des volumes réseau.</string>
+</dict>
+</plist>
