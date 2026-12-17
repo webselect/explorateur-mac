@@ -16,7 +16,7 @@ struct ExplorerView: View {
             Divider()
             HSplitView {
                 SidebarView(model: model)
-                    .frame(minWidth: 160, idealWidth: 210, maxWidth: 340)
+                    .frame(minWidth: 215, idealWidth: 230, maxWidth: 360)
                 ContentArea(model: model)
                     .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
                     .layoutPriority(1)
@@ -311,40 +311,147 @@ struct SidebarView: View {
     @ObservedObject private var places = Places.shared
 
     var body: some View {
-        List(selection: Binding<URL?>(
-            get: { model.current },
-            set: { if let u = $0 { model.navigate(to: u) } })
-        ) {
+        List {
             Section("Accès rapide") {
-                ForEach(places.quickAccess) { row($0) }
+                ForEach(places.quickAccess) { p in
+                    SidebarRow(place: p, model: model).sidebarInsets()
+                }
             }
             Section("Ce Mac") {
-                ForEach(places.volumes) { row($0) }
+                ForEach(places.volumeGroups) { g in
+                    VolumeGroupRow(group: g, model: model).sidebarInsets()
+                }
             }
         }
         .listStyle(.sidebar)
     }
+}
 
-    private func row(_ p: Place) -> some View {
-        Label {
-            Text(p.name).lineLimit(1)
-        } icon: {
-            Image(systemName: p.symbol).foregroundStyle(p.tint)
+private extension View {
+    func sidebarInsets() -> some View {
+        listRowInsets(EdgeInsets(top: 1, leading: 4, bottom: 1, trailing: 6))
+    }
+}
+
+struct SidebarRow: View {
+    static let height: CGFloat = 26
+    let place: Place
+    @ObservedObject var model: ExplorerModel
+    var group: VolumeGroup? = nil
+    @State private var hover = false
+    @State private var dropTarget = false
+
+    var body: some View {
+        let selected = model.current == place.url
+        HStack(spacing: 7) {
+            Image(systemName: place.symbol)
+                .foregroundStyle(place.tint)
+                .frame(width: 18)
+            Text(place.name)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer(minLength: 0)
         }
-        .tag(p.url)
+        .padding(.horizontal, 6)
+        .frame(height: Self.height)
+        .background(
+            RoundedRectangle(cornerRadius: 6).fill(
+                dropTarget ? Color.accentColor.opacity(0.25)
+                : selected ? Color.primary.opacity(0.11)
+                : hover ? Color.primary.opacity(0.05) : .clear)
+        )
+        .contentShape(Rectangle())
+        .onHover { hover = $0 }
+        .onTapGesture { model.navigate(to: place.url) }
+        .help(place.url.path)
         .contextMenu {
-            Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(p.url) }
-            Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(p.url) }
-            Button("Ouvrir dans le Terminal") { model.openTerminal(at: p.url) }
+            Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(place.url) }
+            Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(place.url) }
+            Button("Ouvrir dans le Terminal") { model.openTerminal(at: place.url) }
             Divider()
-            Button("Propriétés") { model.showProperties(p.url) }
-            if p.ejectable {
+            Button("Propriétés") { model.showProperties(place.url) }
+            if let group, group.ejectable {
                 Divider()
-                Button("Éjecter") { places.eject(p) }
+                Button(group.volumes.count > 1 ? "Éjecter le disque (\(group.volumes.count) volumes)" : "Éjecter") {
+                    Places.shared.eject(group)
+                }
             }
         }
-        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-            model.handleDrop(providers, into: p.url)
+        .onDrop(of: [.fileURL], isTargeted: $dropTarget) { providers in
+            model.handleDrop(providers, into: place.url)
+        }
+    }
+}
+
+/// Un disque physique : ses volumes empilés, reliés par une accolade à un seul bouton « Éjecter ».
+struct VolumeGroupRow: View {
+    let group: VolumeGroup
+    @ObservedObject var model: ExplorerModel
+    @ObservedObject private var places = Places.shared
+    private let spacing: CGFloat = 2
+
+    var body: some View {
+        HStack(spacing: 3) {
+            VStack(spacing: spacing) {
+                ForEach(group.volumes) { SidebarRow(place: $0, model: model, group: group) }
+            }
+            if group.ejectable {
+                if group.volumes.count > 1 {
+                    VolumeBracket(count: group.volumes.count, rowHeight: SidebarRow.height, spacing: spacing)
+                        .stroke(Color.secondary.opacity(0.5),
+                                style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+                        .frame(width: 8)
+                }
+                EjectButton(group: group, busy: places.ejecting.contains(group.id))
+            }
+        }
+    }
+}
+
+/// Accolade « ] » qui relie chaque volume du disque au bouton d'éjection.
+struct VolumeBracket: Shape {
+    let count: Int
+    let rowHeight: CGFloat
+    let spacing: CGFloat
+
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let centers = (0..<count).map { CGFloat($0) * (rowHeight + spacing) + rowHeight / 2 }
+        guard let first = centers.first, let last = centers.last else { return p }
+        let x = rect.maxX - 1
+        for c in centers {
+            p.move(to: CGPoint(x: rect.minX, y: c))
+            p.addLine(to: CGPoint(x: x, y: c))
+        }
+        p.move(to: CGPoint(x: x, y: first))
+        p.addLine(to: CGPoint(x: x, y: last))
+        return p
+    }
+}
+
+struct EjectButton: View {
+    let group: VolumeGroup
+    let busy: Bool
+    @State private var hover = false
+
+    var body: some View {
+        if busy {
+            ProgressView()
+                .controlSize(.small)
+                .frame(width: 22, height: 22)
+                .help("Éjection en cours…")
+        } else {
+            Button { Places.shared.eject(group) } label: {
+                Image(systemName: "eject.fill")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(hover ? Color.primary : Color.secondary)
+                    .frame(width: 22, height: 22)
+                    .background(Circle().fill(hover ? Color.primary.opacity(0.1) : .clear))
+                    .contentShape(Circle())
+            }
+            .buttonStyle(.plain)
+            .onHover { hover = $0 }
+            .help(group.ejectHelp)
         }
     }
 }
@@ -353,7 +460,6 @@ struct SidebarView: View {
 
 struct ContentArea: View {
     @ObservedObject var model: ExplorerModel
-    @State private var dropTargeted = false
 
     var body: some View {
         Group {
@@ -372,13 +478,13 @@ struct ContentArea: View {
                 IconsView(model: model)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .textBackgroundColor))
-        .overlay {
-            if dropTargeted {
-                RoundedRectangle(cornerRadius: 4).stroke(Color.accentColor, lineWidth: 2).padding(2)
-            }
-        }
-        .onDrop(of: [.fileURL], isTargeted: $dropTargeted) { model.handleDrop($0) }
+        .coordinateSpace(name: "content")
+        // Zone de dépôt (copier / déplacer) et étiquette qui suit le pointeur
+        .overlay { FileDropOverlay(model: model) }
+        .overlay(alignment: .topLeading) { DragBadge(drag: model.drag) }
+        .clipped()
     }
 }
 
@@ -409,15 +515,6 @@ struct DetailsView: View {
             ForEach(model.displayed) { item in
                 TableRow(item)
                     .itemProvider { ExplorerModel.dragProvider(for: item.url) }
-                    .dropDestination(for: URL.self) { urls in
-                        // Déposé sur un dossier : dedans ; sur un fichier : dans le dossier courant
-                        model.drop(urls, into: item.isFolder ? item.url : model.current,
-                                   forceCopy: NSEvent.modifierFlags.contains(.option))
-                    }
-            }
-            // Dépôt entre deux lignes ou sous la liste : la table l'intercepte, on le traite ici
-            .onInsert(of: [.fileURL]) { _, providers in
-                _ = model.handleDrop(providers)
             }
         }
         .alternatingRowBackgrounds(.disabled)
@@ -469,13 +566,16 @@ struct IconsView: View {
                             ItemMenu(model: model, targets: model.selection.contains(item.url) ? model.selection : [item.url])
                         }
                         .onDrag { ExplorerModel.dragProvider(for: item.url) }
-                        .onDrop(of: [.fileURL], isTargeted: nil) { providers in
-                            model.handleDrop(providers, into: item.isFolder ? item.url : nil)
-                        }
+                        .background(GeometryReader { g in
+                            Color.clear.preference(key: IconFramesKey.self, value: [item.url: g.frame(in: .named("content"))])
+                        })
                 }
             }
             .padding(12)
             .frame(maxWidth: .infinity, alignment: .topLeading)
+        }
+        .onPreferenceChange(IconFramesKey.self) { frames in
+            MainActor.assumeIsolated { model.iconFrames = frames }
         }
         .background(
             Color.clear

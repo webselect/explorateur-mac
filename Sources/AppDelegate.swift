@@ -54,7 +54,7 @@ final class ExplorerWindowController: NSWindowController, NSWindowDelegate {
     }
 
     func windowWillClose(_ notification: Notification) {
-        model.stopWatching()
+        model.windowClosed()
         AppDelegate.shared.windowClosed(self)
     }
 

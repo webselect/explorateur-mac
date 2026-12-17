@@ -2,6 +2,8 @@ import AppKit
 import SwiftUI
 import Combine
 import UniformTypeIdentifiers
+import DiskArbitration
+import IOKit
 
 // MARK: - Élément de fichier
 
@@ -223,11 +225,29 @@ final class ExplorerModel: ObservableObject {
     private var watcher: DispatchSourceFileSystemObject?
     private var pendingReload: Task<Void, Never>?
     private var anchor: URL?
+    let drag = DragState()
+    var iconFrames: [URL: CGRect] = [:]
+
+    private var unmountObserver: NSObjectProtocol?
 
     init(start: URL) {
         current = start.standardizedFileURL
         reload()
         startWatching()
+        // Disque éjecté pendant qu'on l'affiche : revenir au dossier personnel
+        unmountObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.willUnmountNotification, object: nil, queue: .main
+        ) { [weak self] note in
+            guard let vol = note.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
+            Task { @MainActor in self?.volumeWillUnmount(vol.standardizedFileURL) }
+        }
+    }
+
+    private func volumeWillUnmount(_ vol: URL) {
+        let path = current.path
+        guard vol.path != "/", path == vol.path || path.hasPrefix(vol.path + "/") else { return }
+        stopWatching()
+        navigate(to: FileManager.default.homeDirectoryForCurrentUser)
     }
 
     var canGoBack: Bool { !backStack.isEmpty }
@@ -340,6 +360,12 @@ final class ExplorerModel: ObservableObject {
         watcher?.cancel()
         watcher = nil
         searchFlag?.cancelled = true
+    }
+
+    func windowClosed() {
+        stopWatching()
+        if let unmountObserver { NSWorkspace.shared.notificationCenter.removeObserver(unmountObserver) }
+        unmountObserver = nil
     }
 
     // MARK: Tri et affichage
@@ -653,11 +679,27 @@ struct Place: Identifiable, Hashable {
     var id: URL { url }
 }
 
+/// Volumes d'un même disque physique : un seul bouton « Éjecter » pour tout le disque.
+struct VolumeGroup: Identifiable {
+    let id: String          // disque physique (ex. « disk7 ») ou chemin du volume s'il n'en a pas (réseau)
+    var volumes: [Place]
+    var ejectable: Bool { volumes.contains { $0.ejectable } }
+    var isPhysicalDisk: Bool { id.hasPrefix("disk") }
+
+    var ejectHelp: String {
+        if volumes.count == 1 { return "Éjecter « \(volumes[0].name) »" }
+        let names = volumes.map { "« \($0.name) »" }.joined(separator: ", ")
+        return "Éjecter le disque (\(volumes.count) volumes : \(names))"
+    }
+}
+
 @MainActor
 final class Places: ObservableObject {
     static let shared = Places()
-    @Published private(set) var volumes: [Place] = []
+    @Published private(set) var volumeGroups: [VolumeGroup] = []
+    @Published private(set) var ejecting: Set<String> = []
     let quickAccess: [Place]
+    private let daSession = DASessionCreate(kCFAllocatorDefault)
 
     private init() {
         let fm = FileManager.default
@@ -685,20 +727,90 @@ final class Places: ObservableObject {
     }
 
     func refreshVolumes() {
-        let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsRemovableKey, .volumeIsEjectableKey, .volumeIsInternalKey, .volumeIsRootFileSystemKey]
+        let keys: [URLResourceKey] = [.volumeLocalizedNameKey, .volumeIsRemovableKey, .volumeIsEjectableKey,
+                                      .volumeIsInternalKey, .volumeIsRootFileSystemKey]
         let urls = FileManager.default.mountedVolumeURLs(includingResourceValuesForKeys: keys, options: [.skipHiddenVolumes]) ?? []
-        volumes = urls.map { u in
+        var groups: [VolumeGroup] = []
+        for u in urls {
             let v = try? u.resourceValues(forKeys: Set(keys))
             let isRoot = v?.volumeIsRootFileSystem ?? (u.path == "/")
             let ejectable = !isRoot && ((v?.volumeIsEjectable ?? false) || (v?.volumeIsRemovable ?? false) || !(v?.volumeIsInternal ?? true))
-            return Place(url: u.standardizedFileURL, name: v?.volumeLocalizedName ?? u.lastPathComponent,
-                         symbol: ejectable ? "externaldrive.fill" : "internaldrive.fill", tint: .gray, ejectable: ejectable)
+            let place = Place(url: u.standardizedFileURL, name: v?.volumeLocalizedName ?? u.lastPathComponent,
+                              symbol: ejectable ? "externaldrive.fill" : "internaldrive.fill", tint: .gray, ejectable: ejectable)
+            let key = daSession.flatMap { Self.physicalDisk(of: u, session: $0) } ?? u.path
+            if let i = groups.firstIndex(where: { $0.id == key }) {
+                groups[i].volumes.append(place)
+            } else {
+                groups.append(VolumeGroup(id: key, volumes: [place]))
+            }
         }
+        volumeGroups = groups
+        ejecting = ejecting.filter { id in groups.contains { $0.id == id } }
     }
 
-    func eject(_ place: Place) {
-        do { try NSWorkspace.shared.unmountAndEjectDevice(at: place.url) } catch {
-            NSAlert(error: error).runModal()
+    func group(containing url: URL) -> VolumeGroup? {
+        volumeGroups.first { $0.volumes.contains { $0.url == url } }
+    }
+
+    /// Disque physique (ex. « disk7 ») qui porte un volume : on remonte l'arbre IOKit jusqu'au média
+    /// « entier » le plus haut, ce qui regroupe aussi les volumes APFS avec les autres partitions du disque.
+    nonisolated static func physicalDisk(of volume: URL, session: DASession) -> String? {
+        guard let disk = DADiskCreateFromVolumePath(kCFAllocatorDefault, session, volume as CFURL) else { return nil }
+        var entry = DADiskCopyIOMedia(disk)
+        guard entry != 0 else { return nil }
+        var best: String?
+        while entry != 0 {
+            if IOObjectConformsTo(entry, "IOMedia") != 0,
+               let whole = IORegistryEntryCreateCFProperty(entry, "Whole" as CFString, kCFAllocatorDefault, 0)?
+                   .takeRetainedValue() as? Bool, whole,
+               let bsd = IORegistryEntryCreateCFProperty(entry, "BSD Name" as CFString, kCFAllocatorDefault, 0)?
+                   .takeRetainedValue() as? String {
+                best = bsd
+            }
+            var parent: io_registry_entry_t = 0
+            let kr = IORegistryEntryGetParentEntry(entry, kIOServicePlane, &parent)
+            IOObjectRelease(entry)
+            entry = kr == KERN_SUCCESS ? parent : 0
+        }
+        return best
+    }
+
+    /// Éjecte tout le disque physique (tous ses volumes), comme le Finder.
+    func eject(_ group: VolumeGroup) {
+        guard group.ejectable, !ejecting.contains(group.id) else { return }
+        ejecting.insert(group.id)
+        let id = group.id, volumes = group.volumes
+        Task { [weak self] in
+            let failure: String? = await Task.detached(priority: .userInitiated) { () -> String? in
+                if id.hasPrefix("disk") {
+                    let p = Process()
+                    let pipe = Pipe()
+                    p.executableURL = URL(fileURLWithPath: "/usr/sbin/diskutil")
+                    p.arguments = ["eject", id]
+                    p.standardOutput = pipe
+                    p.standardError = pipe
+                    do { try p.run() } catch { return error.localizedDescription }
+                    let out = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+                    p.waitUntilExit()
+                    return p.terminationStatus == 0 ? nil : out.trimmingCharacters(in: .whitespacesAndNewlines)
+                }
+                for v in volumes {
+                    do { try NSWorkspace.shared.unmountAndEjectDevice(at: v.url) } catch { return error.localizedDescription }
+                }
+                return nil
+            }.value
+            guard let self else { return }
+            self.ejecting.remove(id)
+            self.refreshVolumes()
+            if let failure {
+                let alert = NSAlert()
+                alert.alertStyle = .warning
+                alert.messageText = volumes.count > 1
+                    ? "Impossible d'éjecter le disque (\(volumes.map(\.name).joined(separator: ", ")))"
+                    : "Impossible d'éjecter « \(volumes.first?.name ?? id) »"
+                alert.informativeText = "Un fichier ou une application l'utilise peut-être encore. Fermez-les puis réessayez.\n\n\(failure)"
+                alert.runModal()
+            }
         }
     }
 }
