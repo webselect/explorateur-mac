@@ -1,7 +1,6 @@
 build/
 .DS_Store
 *.xcuserstate
-site/.dev.vars
-site/.wrangler/
-site/node_modules/
+# Site de vente (explorateur.andreparent.com) : privé, hors de GitHub.
+site/
 .claude/

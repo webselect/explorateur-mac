@@ -8,7 +8,7 @@ import CryptoKit
 //
 // Parrainage : chaque installation a un jeton secret (UUID) et un code public dérivé (6 caractères).
 // Un ami qui entre ce code et utilise l'app 3 jours différents retire 5 $ du prix du parrain
-// (calcul et compteur côté site : site/lib/referral.js).
+// (le calcul et le compteur se font sur le site de vente).
 
 struct LicenseInfo: Equatable {
     let name: String

@@ -76,7 +76,7 @@ d'une fenêtre ; il se ferme d'un clic). Une clé de licence le supprime défini
 **Prix : 15 $, moins 5 $ par ami parrainé qui utilise Explorateur** (gratuit avec 3 amis ; l'ami n'a rien à payer).
 Votre lien de parrainage est dans Explorateur → Licence…. Un ami parrainé compte après 3 jours d'utilisation.
 Seuls un identifiant anonyme d'installation et le code de parrainage sont envoyés, une fois, et seulement si vous avez été parrainé.
-Site de vente et détails techniques : [`site/`](site/README.md).
+Achat et licence gratuite : https://explorateur.andreparent.com.
 
 - Saisir une clé : menu **Explorateur → Licence…** (ou l'icône dans la barre des menus → Licence…).
 - Les clés sont signées (Ed25519) et vérifiées hors ligne, sans serveur ni connexion.
