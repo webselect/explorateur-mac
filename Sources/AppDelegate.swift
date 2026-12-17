@@ -394,6 +394,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(window, "Tout ramener au premier plan", #selector(NSApplication.arrangeInFront(_:)), target: NSApp)
         NSApp.windowsMenu = window
 
+        // Aide
+        let help = submenu("Aide")
+        add(help, "Signaler un problème…", #selector(Feedback.reportBug(_:)), target: Feedback.shared)
+        add(help, "Problèmes connus", #selector(Feedback.showKnownIssues(_:)), target: Feedback.shared)
+        help.addItem(.separator())
+        add(help, "Envoyer un commentaire…", #selector(Feedback.sendFeedback(_:)), target: Feedback.shared)
+        NSApp.helpMenu = help
+
         return main
     }
 

@@ -1,0 +1,27 @@
+name: Suggestion / Feature request
+description: Une idée pour améliorer Explorateur. / An idea to improve Explorateur.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci pour votre idée ! Ce ticket est **public**. / Thanks for your idea! This issue is **public**.
+  - type: textarea
+    id: idee
+    attributes:
+      label: Votre idée / Your idea
+      placeholder: "Ex. : pouvoir ouvrir deux dossiers côte à côte dans la même fenêtre."
+    validations:
+      required: true
+  - type: textarea
+    id: pourquoi
+    attributes:
+      label: Pourquoi ce serait utile / Why it would help
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version d'Explorateur et de macOS / Explorateur and macOS version
+    validations:
+      required: false

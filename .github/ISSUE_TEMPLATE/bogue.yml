@@ -1,0 +1,49 @@
+name: Signaler un bogue / Report a bug
+description: Quelque chose ne fonctionne pas comme prévu. / Something doesn't work as expected.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Merci ! Vérifiez d'abord si le problème est déjà dans la [liste des tickets](https://github.com/webselect/explorateur-mac/issues).
+        Ce ticket est **public** : n'y mettez pas de renseignements personnels. Pour un message privé : explorer@andreparent.com.
+
+        Thanks! First check whether it's already in the [issue list](https://github.com/webselect/explorateur-mac/issues).
+        This issue is **public**: don't include personal information. For a private message: explorer@andreparent.com.
+  - type: textarea
+    id: probleme
+    attributes:
+      label: Que s'est-il passé ? / What happened?
+      placeholder: "Ex. : la fenêtre se ferme quand je colle un dossier sur un disque externe."
+    validations:
+      required: true
+  - type: textarea
+    id: etapes
+    attributes:
+      label: Étapes pour reproduire / Steps to reproduce
+      placeholder: |
+        1. Ouvrir une fenêtre avec ⌘E
+        2. …
+    validations:
+      required: false
+  - type: textarea
+    id: attendu
+    attributes:
+      label: Ce que vous attendiez / What you expected
+    validations:
+      required: false
+  - type: input
+    id: version
+    attributes:
+      label: Version d'Explorateur et de macOS / Explorateur and macOS version
+      description: Rempli automatiquement depuis le menu Aide de l'app. / Filled in automatically from the app's Help menu.
+      placeholder: Explorateur 1.0 (1) · macOS 26.3
+    validations:
+      required: false
+  - type: textarea
+    id: captures
+    attributes:
+      label: Captures d'écran (facultatif) / Screenshots (optional)
+      description: Glissez une image ici. / Drag an image here.
+    validations:
+      required: false

@@ -59,6 +59,11 @@ L'app est copiée dans `~/Applications/Explorateur.app` puis lancée. Une icône
 
 Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS demande l'autorisation : acceptez.
 
+## Bogues et commentaires
+
+- **Signaler un bogue ou proposer une idée :** menu **Aide → Signaler un problème…** dans l'app (le formulaire GitHub s'ouvre avec les versions déjà remplies), ou directement dans les [tickets GitHub](https://github.com/webselect/explorateur-mac/issues). Les tickets sont publics.
+- **Message privé :** menu **Aide → Envoyer un commentaire…**, ou explorer@andreparent.com.
+
 ## Notes
 
 - Traductions : `Resources/Localizable.xcstrings` (catalogue Xcode, ouvrable dans Xcode ou tout éditeur JSON). `./build.sh` y ajoute automatiquement les nouveaux textes du code ; ceux qui ne sont pas encore traduits s'affichent en français. Les traductions ont été faites par IA : une relecture par des locuteurs natifs est recommandée.
