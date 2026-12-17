@@ -109,7 +109,7 @@ enum LoginItem {
 // MARK: - Application
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, NSMenuDelegate {
     static var shared: AppDelegate!
 
     private var controllers: [ExplorerWindowController] = []
@@ -117,6 +117,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     private var hotKeyRef: EventHotKeyRef?
     private var cascadePoint = NSPoint.zero
     private var loginMenuItem: NSMenuItem?
+    private var licenseStatusItem: NSMenuItem?
 
     /// Tag des éléments de menu à touche simple (Entrée, ⌫, ⌦, ⌥←…) : désactivés pendant la saisie de texte
     private let plainKeyTag = 1
@@ -127,6 +128,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         setupStatusItem()
         registerHotKey()
         LoginItem.configureOnLaunch()
+        _ = Licensing.shared // démarre le compteur d'essai au premier lancement
         loginMenuItem?.state = LoginItem.isEnabled ? .on : .off
         if !CommandLine.arguments.contains("--background") {
             openWindow()
@@ -177,6 +179,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // SwiftUI met le focus sur le premier champ texte après la mise en page : on le reprend ensuite
         for delay in [0.05, 0.3] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak wc] in wc?.focusFileList() }
+        }
+        // Essai terminé : rappel (au plus une fois par jour), sans jamais bloquer
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak win] in
+            if let win, win.isVisible { Licensing.shared.remindIfNeeded(on: win) }
         }
     }
 
@@ -230,6 +236,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         newWin.target = self
         menu.addItem(newWin)
         menu.addItem(.separator())
+        let status = NSMenuItem(title: Licensing.shared.statusText, action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        menu.addItem(status)
+        licenseStatusItem = status
+        let lic = NSMenuItem(title: "Licence…", action: #selector(showLicense(_:)), keyEquivalent: "")
+        lic.target = self
+        menu.addItem(lic)
+        menu.addItem(.separator())
         let login = NSMenuItem(title: "Ouvrir à l'ouverture de session", action: #selector(toggleLogin(_:)), keyEquivalent: "")
         login.target = self
         menu.addItem(login)
@@ -237,9 +251,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         menu.addItem(.separator())
         let quit = NSMenuItem(title: "Quitter complètement (désactive ⌘E)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         menu.addItem(quit)
+        menu.delegate = self
+        menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
     }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        licenseStatusItem?.title = Licensing.shared.statusText
+    }
+
+    @objc func showLicense(_ sender: Any?) { Licensing.shared.showLicenseWindow() }
 
     @objc func hotkeyWindow(_ sender: Any?) { openWindow() }
 
@@ -284,6 +306,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         // Application
         let appMenu = submenu("Explorateur")
         add(appMenu, "À propos d'Explorateur", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp)
+        add(appMenu, "Licence…", #selector(showLicense(_:)))
         appMenu.addItem(.separator())
         let login = add(appMenu, "Ouvrir à l'ouverture de session", #selector(toggleLoginFromMenu(_:)))
         login.state = LoginItem.isEnabled ? .on : .off
@@ -382,6 +405,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return m != nil && FileClipboard.shared.hasFiles
         }
         if action == #selector(selectAllAction(_:)) { return editing || m != nil }
+        if action == #selector(showLicense(_:)) { return true }
         if action == #selector(newWindow(_:)) || action == #selector(closeAll(_:)) || action == #selector(toggleLoginFromMenu(_:)) {
             if action == #selector(toggleLoginFromMenu(_:)) { item.state = LoginItem.isEnabled ? .on : .off }
             return true

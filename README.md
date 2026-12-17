@@ -64,6 +64,25 @@ Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS deman
 - Démarrage automatique : un fichier `~/Library/LaunchAgents/io.github.webselect.explorateur.plist` est créé au premier lancement. Pour le désactiver : icône dans la barre des menus → « Ouvrir à l'ouverture de session ».
 - Désinstaller : quitter complètement (⌥⌘Q), puis supprimer `~/Applications/Explorateur.app` et le fichier LaunchAgent ci-dessus.
 
-## Licence
+## Essai gratuit et licence
+
+Comme WinRAR : **60 jours d'essai**, puis Explorateur **reste entièrement utilisable**.
+Après l'essai, un rappel invite à acheter une licence (au plus une fois par jour, à l'ouverture
+d'une fenêtre ; il se ferme d'un clic). Une clé de licence le supprime définitivement.
+
+- Saisir une clé : menu **Explorateur → Licence…** (ou l'icône dans la barre des menus → Licence…).
+- Les clés sont signées (Ed25519) et vérifiées hors ligne, sans serveur ni connexion.
+
+### Pour le vendeur : générer une clé
+
+```bash
+swift tools/license.swift make "Nom du client" "courriel@client.com"
+```
+
+La clé privée est dans `~/.config/explorateur/licence-privee.key` (jamais dans le dépôt).
+**Sauvegardez-la** : sans elle, impossible de produire de nouvelles clés valides.
+La page « Acheter une licence » se règle avec la clé `ExplorateurPurchaseURL` de `Info.plist`.
+
+## Licence du code
 
 MIT
