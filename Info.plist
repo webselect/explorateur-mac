@@ -24,7 +24,7 @@
 	<key>NSAppTransportSecurity</key>
 	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>NSHighResolutionCapable</key><true/>
-	<key>NSHumanReadableCopyright</key><string>Licence MIT</string>
+	<key>NSHumanReadableCopyright</key><string>© 2026 webselect</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Explorateur affiche le contenu de votre Bureau.</string>
 	<key>NSDocumentsFolderUsageDescription</key><string>Explorateur affiche le contenu de vos Documents.</string>
 	<key>NSDownloadsFolderUsageDescription</key><string>Explorateur affiche le contenu de vos Téléchargements.</string>

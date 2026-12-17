@@ -354,6 +354,8 @@ struct LicenseView: View {
 
                 HStack {
                     Button(buyTitle) { NSWorkspace.shared.open(licensing.purchaseURL) }
+                    Link("Conditions", destination: URL(string: "\(Licensing.siteURL)/conditions")!)
+                        .font(.callout)
                     Spacer()
                     Button("Enregistrer") {
                         if licensing.register(keyText) == nil {
@@ -386,7 +388,12 @@ struct ReferralSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Parrainage", systemImage: "gift").font(.headline)
+            HStack {
+                Label("Parrainage", systemImage: "gift").font(.headline)
+                Spacer()
+                Link("Ce qui est envoyé", destination: URL(string: "\(Licensing.siteURL)/confidentialite")!)
+                    .font(.callout)
+            }
 
             Text(summary)
                 .foregroundStyle(licensing.referralStatus?.free == true ? .green : .primary)
