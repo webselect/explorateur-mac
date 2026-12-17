@@ -19,6 +19,7 @@ App native écrite en Swift / SwiftUI, aucune dépendance.
 - Couper/Copier/Coller compatibles avec le Finder.
 - Glisser-déposer entre fenêtres, sur un dossier, ou depuis/vers le Finder : même disque = **déplacer**, autre disque = **copier**. Tenir **⌥** force la copie, **⌘** force le déplacement (même en cours de glisser). Le curseur affiche ＋ pour une copie et une étiquette « Copier vers… / Déplacer vers… » suit la souris, comme sous Windows.
 - Onglets (⌘T), éléments masqués (⇧⌘.), actualisation automatique quand le dossier change.
+- **20 langues** : français (langue d'origine), anglais, chinois simplifié, hindi, espagnol, arabe (interface inversée de droite à gauche), bengali, portugais (Brésil), russe, indonésien, ourdou, allemand, japonais, marathi, vietnamien, télougou, turc, tamoul, coréen et italien. L'app suit la langue du Mac ; on peut la forcer par app dans Réglages Système → Général → Langue et région → Applications.
 - Reste dans la barre des menus quand toutes les fenêtres sont fermées, pour que ⌘E fonctionne toujours. Démarre automatiquement à l'ouverture de session (désactivable).
 
 ## Raccourcis
@@ -59,6 +60,8 @@ L'app est copiée dans `~/Applications/Explorateur.app` puis lancée. Une icône
 Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS demande l'autorisation : acceptez.
 
 ## Notes
+
+- Traductions : `Resources/Localizable.xcstrings` (catalogue Xcode, ouvrable dans Xcode ou tout éditeur JSON). `./build.sh` y ajoute automatiquement les nouveaux textes du code ; ceux qui ne sont pas encore traduits s'affichent en français. Les traductions ont été faites par IA : une relecture par des locuteurs natifs est recommandée.
 
 - ⌘E est réservé globalement par l'app : dans les autres apps, ⌘E (« Utiliser la sélection pour rechercher ») n'est plus disponible tant qu'Explorateur tourne.
 - Démarrage automatique : un fichier `~/Library/LaunchAgents/io.github.webselect.explorateur.plist` est créé au premier lancement. Pour le désactiver : icône dans la barre des menus → « Ouvrir à l'ouverture de session ».

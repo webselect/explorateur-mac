@@ -33,7 +33,7 @@ struct FileItem: Identifiable, Hashable {
         size = isDir ? -1 : Int64(v.fileSize ?? 0)
         modified = v.contentModificationDate ?? .distantPast
         created = v.creationDate
-        kind = isFolder ? "Dossier de fichiers" : (v.localizedTypeDescription ?? "Fichier")
+        kind = isFolder ? String(localized: "Dossier de fichiers") : (v.localizedTypeDescription ?? String(localized: "Fichier"))
     }
 
     static func displayName(for url: URL) -> String {
@@ -49,10 +49,10 @@ enum SortKey: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .name: "Nom"
-        case .modified: "Date de modification"
-        case .kind: "Type"
-        case .size: "Taille"
+        case .name: String(localized: "Nom")
+        case .modified: String(localized: "Date de modification")
+        case .kind: String(localized: "Type")
+        case .size: String(localized: "Taille")
         }
     }
 }
@@ -101,7 +101,7 @@ enum FileOps {
         let ns = name as NSString
         let ext = isDirectory ? "" : ns.pathExtension
         let base = ext.isEmpty ? name : ns.deletingPathExtension
-        let stem = copySuffix ? "\(base) - Copie" : base
+        let stem = copySuffix ? String(localized: "\(base) - Copie") : base
         var i = copySuffix ? 1 : 2
         while true {
             var candidate = i == 1 ? stem : "\(stem) (\(i))"
@@ -123,7 +123,7 @@ enum FileOps {
             let srcParent = s.deletingLastPathComponent().standardizedFileURL
             if move && srcParent.path == destDir.path { continue }
             if destDir.path == s.path || destDir.path.hasPrefix(s.path + "/") {
-                errors.append("Impossible de placer « \(s.lastPathComponent) » dans lui-même.")
+                errors.append(String(localized: "Impossible de placer « \(s.lastPathComponent) » dans lui-même."))
                 continue
             }
             let isDir = (try? s.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
@@ -133,7 +133,7 @@ enum FileOps {
                 if move { try fm.moveItem(at: s, to: dest) } else { try fm.copyItem(at: s, to: dest) }
                 created.append(dest)
             } catch {
-                errors.append("« \(s.lastPathComponent) » : \(error.localizedDescription)")
+                errors.append(String(localized: "« \(s.lastPathComponent) » : \(error.localizedDescription)"))
             }
         }
         return (created, errors)
@@ -150,7 +150,7 @@ enum FileOps {
         } catch {
             let ns = error as NSError
             if ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError {
-                return ([], "Vous n'avez pas l'autorisation d'accéder à ce dossier.")
+                return ([], String(localized: "Vous n'avez pas l'autorisation d'accéder à ce dossier."))
             }
             return ([], error.localizedDescription)
         }
@@ -304,7 +304,7 @@ final class ExplorerModel: ObservableObject {
         let url = s.hasPrefix("/") ? URL(fileURLWithPath: s) : current.appendingPathComponent(s)
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir) else {
-            alertMessage = "Impossible de trouver « \(raw) ». Vérifiez l'orthographe et réessayez."
+            alertMessage = String(localized: "Impossible de trouver « \(raw) ». Vérifiez l'orthographe et réessayez.")
             return
         }
         if isDir.boolValue, FileItem(url: url)?.isFolder ?? true {
@@ -495,7 +495,7 @@ final class ExplorerModel: ObservableObject {
 
     func chooseAppAndOpen(_ url: URL) {
         let panel = NSOpenPanel()
-        panel.title = "Choisir une application"
+        panel.title = String(localized: "Choisir une application")
         panel.directoryURL = URL(fileURLWithPath: "/Applications")
         panel.allowedContentTypes = [.applicationBundle]
         panel.canChooseDirectories = false
@@ -602,7 +602,7 @@ final class ExplorerModel: ObservableObject {
         let dest = FileOps.uniqueDestination(for: kind.defaultName, in: dir, isDirectory: false, copySuffix: false)
         let attrs: [FileAttributeKey: Any]? = kind.executable ? [.posixPermissions: 0o755] : nil
         guard FileManager.default.createFile(atPath: dest.path, contents: Data(kind.contents.utf8), attributes: attrs) else {
-            alertMessage = "Impossible de créer le fichier ici."
+            alertMessage = String(localized: "Impossible de créer le fichier ici.")
             return
         }
         guard dir.standardizedFileURL == current else { return }
@@ -620,7 +620,7 @@ final class ExplorerModel: ObservableObject {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, name != item.name else { return }
         if name.contains("/") || name.contains(":") {
-            alertMessage = "Un nom de fichier ne peut pas contenir les caractères / ou :"
+            alertMessage = String(localized: "Un nom de fichier ne peut pas contenir les caractères / ou :")
             return
         }
         let fm = FileManager.default
@@ -633,7 +633,7 @@ final class ExplorerModel: ObservableObject {
                 try fm.moveItem(at: tmp, to: dest)
             } else {
                 if fm.fileExists(atPath: dest.path) {
-                    alertMessage = "Il existe déjà un élément nommé « \(name) » à cet emplacement."
+                    alertMessage = String(localized: "Il existe déjà un élément nommé « \(name) » à cet emplacement.")
                     return
                 }
                 try fm.moveItem(at: item.url, to: dest)
@@ -656,7 +656,7 @@ final class ExplorerModel: ObservableObject {
 
     func compress(_ urls: [URL]) {
         guard !urls.isEmpty else { return }
-        let base = urls.count == 1 ? urls[0].deletingPathExtension().lastPathComponent : "Archive"
+        let base = urls.count == 1 ? urls[0].deletingPathExtension().lastPathComponent : String(localized: "Archive")
         let dir = current
         let dest = FileOps.uniqueDestination(for: base + ".zip", in: dir, isDirectory: false, copySuffix: false)
         let names = urls.map(\.lastPathComponent)
@@ -669,7 +669,7 @@ final class ExplorerModel: ObservableObject {
                 do { try p.run(); p.waitUntilExit(); return p.terminationStatus == 0 } catch { return false }
             }.value
             guard let self else { return }
-            if ok { self.reload(select: [dest]) } else { self.alertMessage = "La compression a échoué." }
+            if ok { self.reload(select: [dest]) } else { self.alertMessage = String(localized: "La compression a échoué.") }
         }
     }
 
@@ -697,9 +697,9 @@ struct VolumeGroup: Identifiable {
     var isPhysicalDisk: Bool { id.hasPrefix("disk") }
 
     var ejectHelp: String {
-        if volumes.count == 1 { return "Éjecter « \(volumes[0].name) »" }
+        if volumes.count == 1 { return String(localized: "Éjecter « \(volumes[0].name) »") }
         let names = volumes.map { "« \($0.name) »" }.joined(separator: ", ")
-        return "Éjecter le disque (\(volumes.count) volumes : \(names))"
+        return String(localized: "Éjecter le disque (\(volumes.count) volumes : \(names))")
     }
 }
 
@@ -816,9 +816,9 @@ final class Places: ObservableObject {
                 let alert = NSAlert()
                 alert.alertStyle = .warning
                 alert.messageText = volumes.count > 1
-                    ? "Impossible d'éjecter le disque (\(volumes.map(\.name).joined(separator: ", ")))"
-                    : "Impossible d'éjecter « \(volumes.first?.name ?? id) »"
-                alert.informativeText = "Un fichier ou une application l'utilise peut-être encore. Fermez-les puis réessayez.\n\n\(failure)"
+                    ? String(localized: "Impossible d'éjecter le disque (\(volumes.map(\.name).joined(separator: ", ")))")
+                    : String(localized: "Impossible d'éjecter « \(volumes.first?.name ?? id) »")
+                alert.informativeText = String(localized: "Un fichier ou une application l'utilise peut-être encore. Fermez-les puis réessayez.\n\n\(failure)")
                 alert.runModal()
             }
         }
@@ -833,10 +833,10 @@ enum NewFileKind: CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .text: "Document texte"
-        case .markdown: "Document Markdown"
-        case .shell: "Script shell"
-        case .empty: "Fichier vide"
+        case .text: String(localized: "Document texte")
+        case .markdown: String(localized: "Document Markdown")
+        case .shell: String(localized: "Script shell")
+        case .empty: String(localized: "Fichier vide")
         }
     }
     var symbol: String {
@@ -849,10 +849,10 @@ enum NewFileKind: CaseIterable, Identifiable {
     }
     var defaultName: String {
         switch self {
-        case .text: "Nouveau document texte.txt"
-        case .markdown: "Nouveau document.md"
+        case .text: String(localized: "Nouveau document texte.txt")
+        case .markdown: String(localized: "Nouveau document.md")
         case .shell: "nouveau-script.sh"
-        case .empty: "Nouveau fichier"
+        case .empty: String(localized: "Nouveau fichier")
         }
     }
     var contents: String { self == .shell ? "#!/bin/zsh\n\n" : "" }

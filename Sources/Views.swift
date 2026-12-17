@@ -79,10 +79,10 @@ struct AddressRow: View {
 
     var body: some View {
         HStack(spacing: 4) {
-            BarButton(symbol: "arrow.left", help: "Précédent (⌘[ ou ⌥←)", disabled: !model.canGoBack) { model.goBack() }
-            BarButton(symbol: "arrow.right", help: "Suivant (⌘] ou ⌥→)", disabled: !model.canGoForward) { model.goForward() }
-            BarButton(symbol: "arrow.up", help: "Dossier parent (⌥↑)", disabled: !model.canGoUp) { model.goUp() }
-            BarButton(symbol: "arrow.clockwise", help: "Actualiser (⌘R)") { model.reload() }
+            BarButton(symbol: "arrow.backward", help: String(localized: "Précédent (⌘[ ou ⌥←)"), disabled: !model.canGoBack) { model.goBack() }
+            BarButton(symbol: "arrow.forward", help: String(localized: "Suivant (⌘] ou ⌥→)"), disabled: !model.canGoForward) { model.goForward() }
+            BarButton(symbol: "arrow.up", help: String(localized: "Dossier parent (⌥↑)"), disabled: !model.canGoUp) { model.goUp() }
+            BarButton(symbol: "arrow.clockwise", help: String(localized: "Actualiser (⌘R)")) { model.reload() }
             AddressBar(model: model)
                 .padding(.leading, 4)
             SearchBox(model: model)
@@ -113,7 +113,7 @@ struct AddressBar: View {
         HStack(spacing: 0) {
             ForEach(Array(segments.enumerated()), id: \.offset) { index, seg in
                 if index > 0 {
-                    Image(systemName: "chevron.right")
+                    Image(systemName: "chevron.forward")
                         .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 3)
@@ -236,10 +236,10 @@ struct CommandBar: View {
 
             Divider().frame(height: 20).padding(.horizontal, 4)
 
-            BarButton(symbol: "scissors", help: "Couper (⌘X)", disabled: sel.isEmpty) { model.copy(sel, cut: true) }
-            BarButton(symbol: "doc.on.doc", help: "Copier (⌘C)", disabled: sel.isEmpty) { model.copy(sel, cut: false) }
-            BarButton(symbol: "doc.on.clipboard", help: "Coller (⌘V)", disabled: !clipboard.hasFiles) { model.paste() }
-            BarButton(symbol: "character.cursor.ibeam", help: "Renommer (F2)", disabled: sel.count != 1) { model.beginRename(sel) }
+            BarButton(symbol: "scissors", help: String(localized: "Couper (⌘X)"), disabled: sel.isEmpty) { model.copy(sel, cut: true) }
+            BarButton(symbol: "doc.on.doc", help: String(localized: "Copier (⌘C)"), disabled: sel.isEmpty) { model.copy(sel, cut: false) }
+            BarButton(symbol: "doc.on.clipboard", help: String(localized: "Coller (⌘V)"), disabled: !clipboard.hasFiles) { model.paste() }
+            BarButton(symbol: "character.cursor.ibeam", help: String(localized: "Renommer (F2)"), disabled: sel.count != 1) { model.beginRename(sel) }
             ShareLink(items: sel) {
                 Image(systemName: "square.and.arrow.up").font(.system(size: 13)).frame(width: 18, height: 28).padding(.horizontal, 7)
             }
@@ -247,7 +247,7 @@ struct CommandBar: View {
             .disabled(sel.isEmpty)
             .opacity(sel.isEmpty ? 0.35 : 1)
             .help("Partager")
-            BarButton(symbol: "trash", help: "Supprimer (⌦ ou ⌘⌫)", disabled: sel.isEmpty) { model.trash(sel) }
+            BarButton(symbol: "trash", help: String(localized: "Supprimer (⌦ ou ⌘⌫)"), disabled: sel.isEmpty) { model.trash(sel) }
 
             Divider().frame(height: 20).padding(.horizontal, 4)
 
@@ -723,7 +723,7 @@ struct TerminalMenuItems: View {
         let terms = TerminalApp.installed
         if terms.count <= 2 {
             ForEach(terms) { t in
-                Button(t.name == "Terminal" ? "Ouvrir dans le Terminal" : "Ouvrir dans \(t.name)") {
+                Button(t.name == "Terminal" ? String(localized: "Ouvrir dans le Terminal") : String(localized: "Ouvrir dans \(t.name)")) {
                     model.openTerminal(at: dir, app: t)
                 }
             }
@@ -744,7 +744,7 @@ struct OpenWithMenu: View {
         let others = NSWorkspace.shared.urlsForApplications(toOpen: url).filter { $0 != def }.prefix(15)
         Menu("Ouvrir avec") {
             if let def {
-                appButton(def, suffix: " (par défaut)")
+                appButton(def, suffix: String(localized: " (par défaut)"))
                 Divider()
             }
             ForEach(Array(others), id: \.self) { appButton($0) }
@@ -776,10 +776,10 @@ struct StatusBar: View {
         let sel = model.selectedItems
         let selSize = sel.filter { !$0.isFolder }.reduce(Int64(0)) { $0 + max($1.size, 0) }
         HStack(spacing: 10) {
-            Text("\(n) élément\(n > 1 ? "s" : "")")
+            n == 1 ? Text("1 élément") : Text("\(n) éléments")
             if !sel.isEmpty {
                 Divider().frame(height: 12)
-                Text("\(sel.count) élément\(sel.count > 1 ? "s" : "") sélectionné\(sel.count > 1 ? "s" : "")")
+                sel.count == 1 ? Text("1 élément sélectionné") : Text("\(sel.count) éléments sélectionnés")
                 if selSize > 0 { Text(Fmt.size(selSize)) }
             }
             if model.isSearching {
@@ -869,7 +869,7 @@ struct RenameView: View {
 struct PropertiesView: View {
     let item: FileItem
     @Environment(\.dismiss) private var dismiss
-    @State private var sizeText = "Calcul en cours…"
+    @State private var sizeText = String(localized: "Calcul en cours…")
     @State private var contentsText = ""
     @State private var flag = CancelFlag()
 
@@ -881,13 +881,13 @@ struct PropertiesView: View {
             }
             Divider()
             Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 8) {
-                row("Type :", item.kind)
-                row("Emplacement :", item.url.deletingLastPathComponent().path)
-                row("Taille :", sizeText)
-                if item.isFolder || item.isPackage { row("Contenu :", contentsText) }
+                row(String(localized: "Type :"), item.kind)
+                row(String(localized: "Emplacement :"), item.url.deletingLastPathComponent().path)
+                row(String(localized: "Taille :"), sizeText)
+                if item.isFolder || item.isPackage { row(String(localized: "Contenu :"), contentsText) }
                 Divider().gridCellColumns(2)
-                row("Créé le :", Fmt.date(item.created))
-                row("Modifié le :", Fmt.date(item.modified))
+                row(String(localized: "Créé le :"), Fmt.date(item.created))
+                row(String(localized: "Modifié le :"), Fmt.date(item.modified))
             }
             HStack {
                 Button("Afficher dans le Finder") { NSWorkspace.shared.activateFileViewerSelecting([item.url]) }
@@ -901,10 +901,10 @@ struct PropertiesView: View {
             if item.isFolder || item.isPackage {
                 let url = item.url, flag = flag
                 let stats = await Task.detached(priority: .utility) { FileOps.folderStats(url, flag: flag) }.value
-                sizeText = "\(Fmt.size(stats.bytes)) (\(stats.bytes.formatted()) octets)"
-                contentsText = "\(stats.files.formatted()) fichiers, \(stats.folders.formatted()) dossiers"
+                sizeText = String(localized: "\(Fmt.size(stats.bytes)) (\(stats.bytes.formatted()) octets)")
+                contentsText = String(localized: "\(stats.files.formatted()) fichiers, \(stats.folders.formatted()) dossiers")
             } else {
-                sizeText = "\(Fmt.size(item.size)) (\(item.size.formatted()) octets)"
+                sizeText = String(localized: "\(Fmt.size(item.size)) (\(item.size.formatted()) octets)")
             }
         }
         .onDisappear { flag.cancelled = true }

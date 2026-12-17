@@ -226,8 +226,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
                                          GetApplicationEventTarget(), 0, &hotKeyRef)
         if status != noErr {
             let alert = NSAlert()
-            alert.messageText = "Le raccourci ⌘E n'a pas pu être enregistré"
-            alert.informativeText = "Une autre application l'utilise peut-être déjà (code \(status))."
+            alert.messageText = String(localized: "Le raccourci ⌘E n'a pas pu être enregistré")
+            alert.informativeText = String(localized: "Une autre application l'utilise peut-être déjà (code \(status)).")
             alert.runModal()
         }
     }
@@ -238,7 +238,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Explorateur")
         let menu = NSMenu()
-        let newWin = NSMenuItem(title: "Nouvelle fenêtre", action: #selector(hotkeyWindow(_:)), keyEquivalent: "e")
+        let newWin = NSMenuItem(title: String(localized: "Nouvelle fenêtre"), action: #selector(hotkeyWindow(_:)), keyEquivalent: "e")
         newWin.keyEquivalentModifierMask = .command
         newWin.target = self
         menu.addItem(newWin)
@@ -247,16 +247,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         status.isEnabled = false
         menu.addItem(status)
         licenseStatusItem = status
-        let lic = NSMenuItem(title: "Licence…", action: #selector(showLicense(_:)), keyEquivalent: "")
+        let lic = NSMenuItem(title: String(localized: "Licence…"), action: #selector(showLicense(_:)), keyEquivalent: "")
         lic.target = self
         menu.addItem(lic)
         menu.addItem(.separator())
-        let login = NSMenuItem(title: "Ouvrir à l'ouverture de session", action: #selector(toggleLogin(_:)), keyEquivalent: "")
+        let login = NSMenuItem(title: String(localized: "Ouvrir à l'ouverture de session"), action: #selector(toggleLogin(_:)), keyEquivalent: "")
         login.target = self
         menu.addItem(login)
         loginMenuItem = login
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: "Quitter complètement (désactive ⌘E)", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let quit = NSMenuItem(title: String(localized: "Quitter complètement (désactive ⌘E)"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         menu.addItem(quit)
         menu.delegate = self
         menu.autoenablesItems = false
@@ -282,7 +282,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private func buildMainMenu() -> NSMenu {
         let main = NSMenu()
 
-        func submenu(_ title: String) -> NSMenu {
+        func submenu(_ resource: LocalizedStringResource) -> NSMenu {
+            let title = String(localized: resource)
             let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
             let menu = NSMenu(title: title)
             item.submenu = menu
@@ -291,10 +292,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         }
 
         @discardableResult
-        func add(_ menu: NSMenu, _ title: String, _ action: Selector?, _ key: String = "",
+        func add(_ menu: NSMenu, _ title: LocalizedStringResource, _ action: Selector?, _ key: String = "",
                  _ mods: NSEvent.ModifierFlags = .command, plain: Bool = false, hidden: Bool = false,
                  target: AnyObject? = nil) -> NSMenuItem {
-            let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            let item = NSMenuItem(title: String(localized: title), action: action, keyEquivalent: key)
             item.keyEquivalentModifierMask = mods
             item.target = target ?? self
             if plain { item.tag = plainKeyTag }

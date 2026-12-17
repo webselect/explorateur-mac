@@ -10,8 +10,16 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "→ Compilation…"
+rm -rf build/strings; mkdir -p build/strings
 swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-  Sources/*.swift -o "$APP/Contents/MacOS/Explorateur"
+  Sources/*.swift -o "$APP/Contents/MacOS/Explorateur" \
+  -emit-localized-strings -emit-localized-strings-path build/strings
+
+echo "→ Traductions…"
+# Ajoute au catalogue les nouveaux textes du code (à traduire ensuite), puis
+# produit les fichiers .lproj (20 langues) dans l'app.
+xcrun xcstringstool sync Resources/Localizable.xcstrings --stringsdata build/strings/*.stringsdata
+xcrun xcstringstool compile Resources/Localizable.xcstrings --output-directory "$APP/Contents/Resources"
 
 cp Info.plist "$APP/Contents/Info.plist"
 

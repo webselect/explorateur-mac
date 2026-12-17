@@ -98,9 +98,10 @@ final class Licensing: ObservableObject {
     var trialExpired: Bool { !isRegistered && daysLeft == 0 }
 
     var statusText: String {
-        if let license { return "Enregistré au nom de \(license.name)" }
-        if trialExpired { return "Période d'essai terminée (\(daysUsed) jours d'utilisation)" }
-        return "Version d'essai : \(daysLeft) jour\(daysLeft > 1 ? "s" : "") restant\(daysLeft > 1 ? "s" : "")"
+        if let license { return String(localized: "Enregistré au nom de \(license.name)") }
+        if trialExpired { return String(localized: "Période d'essai terminée (\(daysUsed) jours d'utilisation)") }
+        return daysLeft == 1 ? String(localized: "Version d'essai : 1 jour restant")
+            : String(localized: "Version d'essai : \(daysLeft) jours restants")
     }
 
     /// Rappel au plus une fois toutes les 5 heures, seulement une fois l'essai terminé.
@@ -187,15 +188,15 @@ final class Licensing: ObservableObject {
     @discardableResult
     func setReferrer(_ raw: String) -> String? {
         guard let code = Self.normalizeCode(raw) else {
-            referralMessage = "Ce code de parrainage n'est pas valide (6 caractères)."
+            referralMessage = String(localized: "Ce code de parrainage n'est pas valide (6 caractères).")
             return referralMessage
         }
         guard code != referralCode else {
-            referralMessage = "C'est votre propre code : partagez-le plutôt avec vos amis !"
+            referralMessage = String(localized: "C'est votre propre code : partagez-le plutôt avec vos amis !")
             return referralMessage
         }
         if referralClaimed {
-            referralMessage = "Votre parrainage a déjà été compté."
+            referralMessage = String(localized: "Votre parrainage a déjà été compté.")
             return referralMessage
         }
         referredBy = code
@@ -256,7 +257,7 @@ final class Licensing: ObservableObject {
         let host = NSHostingController(rootView: LicenseView(licensing: self))
         host.sizingOptions = [.preferredContentSize]
         let w = NSWindow(contentViewController: host)
-        w.title = "Licence d'Explorateur"
+        w.title = String(localized: "Licence d'Explorateur")
         w.styleMask = [.titled, .closable]
         w.isReleasedWhenClosed = false
         w.setContentSize(host.view.fittingSize)
@@ -276,19 +277,19 @@ final class Licensing: ObservableObject {
         guard shouldRemind(), window.attachedSheet == nil else { return }
         markReminded()
         let alert = NSAlert()
-        alert.messageText = "Votre période d'essai de \(Self.trialDays) jours est terminée"
-        alert.informativeText = """
+        alert.messageText = String(localized: "Votre période d'essai de \(Self.trialDays) jours est terminée")
+        alert.informativeText = String(localized: """
         Explorateur reste entièrement utilisable. Si vous l'appréciez et l'utilisez \
         régulièrement, merci d'acheter une licence : elle soutient son développement \
         et supprime ce rappel.
 
         Astuce : chaque ami qui utilise Explorateur grâce à votre lien retire 5 $ \
         du prix. Avec 3 amis, la licence est gratuite.
-        """
+        """)
         alert.icon = NSApp.applicationIconImage
-        alert.addButton(withTitle: "Fermer")
-        alert.addButton(withTitle: "Acheter une licence…")
-        alert.addButton(withTitle: "Parrainage et clé…")
+        alert.addButton(withTitle: String(localized: "Fermer"))
+        alert.addButton(withTitle: String(localized: "Acheter une licence…"))
+        alert.addButton(withTitle: String(localized: "Parrainage et clé…"))
         let purchase = purchaseURL
         alert.beginSheetModal(for: window) { response in
             switch response {
@@ -322,7 +323,7 @@ struct LicenseView: View {
             }
 
             if let license = licensing.license {
-                Text("Merci pour votre soutien\(license.name.isEmpty ? "" : ", \(license.name)") !")
+                license.name.isEmpty ? Text("Merci pour votre soutien !") : Text("Merci pour votre soutien, \(license.name) !")
                 if !license.email.isEmpty {
                     Text(license.email).foregroundStyle(.secondary)
                 }
@@ -359,7 +360,7 @@ struct LicenseView: View {
                     Spacer()
                     Button("Enregistrer") {
                         if licensing.register(keyText) == nil {
-                            error = "Cette clé n'est pas valide. Vérifiez qu'elle a été copiée en entier."
+                            error = String(localized: "Cette clé n'est pas valide. Vérifiez qu'elle a été copiée en entier.")
                         } else {
                             error = nil
                             keyText = ""
@@ -375,8 +376,8 @@ struct LicenseView: View {
     }
 
     private var buyTitle: String {
-        guard let st = licensing.referralStatus else { return "Acheter une licence…" }
-        return st.free ? "Obtenir ma licence gratuite…" : "Acheter une licence (\(st.price))…"
+        guard let st = licensing.referralStatus else { return String(localized: "Acheter une licence…") }
+        return st.free ? String(localized: "Obtenir ma licence gratuite…") : String(localized: "Acheter une licence (\(st.price))…")
     }
 }
 
@@ -419,8 +420,8 @@ struct ReferralSection: View {
 
             if let ref = licensing.referredBy {
                 Label(licensing.referralClaimed
-                      ? "Parrainé par \(ref) : c'est compté, merci !"
-                      : "Parrainé par \(ref) : comptera après \(Licensing.referralDaysRequired) jours d'utilisation (\(min(licensing.usageDays.count, Licensing.referralDaysRequired))/\(Licensing.referralDaysRequired)).",
+                      ? String(localized: "Parrainé par \(ref) : c'est compté, merci !")
+                      : String(localized: "Parrainé par \(ref) : comptera après \(Licensing.referralDaysRequired) jours d'utilisation (\(min(licensing.usageDays.count, Licensing.referralDaysRequired))/\(Licensing.referralDaysRequired))."),
                       systemImage: licensing.referralClaimed ? "checkmark.circle" : "hourglass")
                     .font(.callout)
                     .foregroundStyle(.secondary)
@@ -443,14 +444,18 @@ struct ReferralSection: View {
     }
 
     private var summary: String {
-        let base = "Chaque ami qui utilise Explorateur avec votre lien retire 5 $ de votre prix ; avec 3 amis, la licence est gratuite."
+        let base = String(localized: "Chaque ami qui utilise Explorateur avec votre lien retire 5 $ de votre prix ; avec 3 amis, la licence est gratuite.")
         guard let st = licensing.referralStatus, !licensing.isRegistered else {
-            return licensing.isRegistered ? "Recommandez Explorateur : vos amis peuvent l'essayer gratuitement 60 jours." : base
+            return licensing.isRegistered ? String(localized: "Recommandez Explorateur : vos amis peuvent l'essayer gratuitement 60 jours.") : base
         }
         if st.count == 0 { return base }
-        if st.redeemed { return "Vos parrainages ont déjà servi pour une licence. Entrez la clé reçue ci-dessous." }
-        let amis = "\(st.count) ami\(st.count > 1 ? "s" : "") parrainé\(st.count > 1 ? "s" : "")"
-        return st.free ? "\(amis) : votre licence est gratuite !" : "\(amis) : votre prix est maintenant de \(st.price)."
+        if st.redeemed { return String(localized: "Vos parrainages ont déjà servi pour une licence. Entrez la clé reçue ci-dessous.") }
+        if st.free {
+            return st.count == 1 ? String(localized: "1 ami parrainé : votre licence est gratuite !")
+                : String(localized: "\(st.count) amis parrainés : votre licence est gratuite !")
+        }
+        return st.count == 1 ? String(localized: "1 ami parrainé : votre prix est maintenant de \(st.price).")
+            : String(localized: "\(st.count) amis parrainés : votre prix est maintenant de \(st.price).")
     }
 
     private func submitFriend() {
