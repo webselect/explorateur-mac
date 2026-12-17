@@ -2,6 +2,7 @@
 # Compile Explorateur.app. Utilisation :
 #   ./build.sh            -> build/Explorateur.app
 #   ./build.sh --install  -> copie dans ~/Applications et lance l'app
+#   ./build.sh --release  -> app universelle (Apple et Intel) + build/Explorateur.dmg
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -11,9 +12,16 @@ mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
 echo "→ Compilation…"
 rm -rf build/strings; mkdir -p build/strings
-swiftc -O -swift-version 5 -target "$(uname -m)-apple-macos14.0" \
-  Sources/*.swift -o "$APP/Contents/MacOS/Explorateur" \
-  -emit-localized-strings -emit-localized-strings-path build/strings
+if [ "${1:-}" = "--release" ]; then ARCHS="arm64 x86_64"; else ARCHS="$(uname -m)"; fi
+BINS=()
+for A in $ARCHS; do
+  swiftc -O -swift-version 5 -target "$A-apple-macos14.0" \
+    Sources/*.swift -o "build/Explorateur-$A" \
+    -emit-localized-strings -emit-localized-strings-path build/strings
+  BINS+=("build/Explorateur-$A")
+done
+lipo -create "${BINS[@]}" -output "$APP/Contents/MacOS/Explorateur"
+rm -f "${BINS[@]}"
 
 echo "→ Traductions…"
 # Ajoute au catalogue les nouveaux textes du code (à traduire ensuite), puis
@@ -38,6 +46,18 @@ cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
 codesign --force --sign - "$APP" >/dev/null 2>&1
 echo "✓ $APP"
+
+if [ "${1:-}" = "--release" ]; then
+  echo "→ Image disque…"
+  DMG=build/Explorateur.dmg
+  STAGE=build/dmg
+  rm -rf "$STAGE" "$DMG"; mkdir -p "$STAGE"
+  cp -R "$APP" "$STAGE/"
+  ln -s /Applications "$STAGE/Applications"
+  hdiutil create -volname "Explorateur" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
+  rm -rf "$STAGE"
+  echo "✓ $DMG"
+fi
 
 if [ "${1:-}" = "--install" ]; then
   DEST="$HOME/Applications/Explorateur.app"

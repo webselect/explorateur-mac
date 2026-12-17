@@ -47,6 +47,16 @@ App native écrite en Swift / SwiftUI, aucune dépendance.
 
 ## Installation
 
+**Télécharger :** [Explorateur.dmg](https://github.com/webselect/explorateur-mac/releases/latest/download/Explorateur.dmg) (macOS 14 ou plus récent, Mac Apple ou Intel). Ouvrez le fichier, glissez Explorateur dans Applications, puis ouvrez-le.
+
+L'app n'est pas encore notarisée par Apple : au premier lancement, macOS refuse de l'ouvrir.
+- **macOS 15 et plus récent :** cliquez sur « Terminé », puis allez dans Réglages Système → Confidentialité et sécurité, descendez jusqu'à « Explorateur a été bloqué » et cliquez sur **Ouvrir quand même**.
+- **macOS 14 :** clic droit (ou Contrôle-clic) sur l'app → **Ouvrir**, puis **Ouvrir** encore.
+
+C'est à faire une seule fois.
+
+### Compiler soi-même
+
 Prérequis : macOS 14 ou plus récent et les outils de développement Xcode (`xcode-select --install`).
 
 ```bash
@@ -55,7 +65,7 @@ cd explorateur-mac
 ./build.sh --install
 ```
 
-L'app est copiée dans `~/Applications/Explorateur.app` puis lancée. Une icône de dossier apparaît dans la barre des menus.
+L'app est copiée dans `~/Applications/Explorateur.app` puis lancée. `./build.sh --release` produit l'app universelle et `build/Explorateur.dmg`. Une icône de dossier apparaît dans la barre des menus.
 
 Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS demande l'autorisation : acceptez.
 
@@ -70,7 +80,7 @@ Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS deman
 
 - ⌘E est réservé globalement par l'app : dans les autres apps, ⌘E (« Utiliser la sélection pour rechercher ») n'est plus disponible tant qu'Explorateur tourne.
 - Démarrage automatique : un fichier `~/Library/LaunchAgents/io.github.webselect.explorateur.plist` est créé au premier lancement. Pour le désactiver : icône dans la barre des menus → « Ouvrir à l'ouverture de session ».
-- Désinstaller : quitter complètement (⌥⌘Q), puis supprimer `~/Applications/Explorateur.app` et le fichier LaunchAgent ci-dessus.
+- Désinstaller : quitter complètement (⌥⌘Q), puis supprimer `Explorateur.app` (dans Applications ou `~/Applications`) et le fichier LaunchAgent ci-dessus.
 
 ## Essai gratuit et licence
 
