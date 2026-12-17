@@ -13,6 +13,7 @@
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><true/>
+	<key>ExplorateurPurchaseURL</key><string>https://explorateur.andreparent.com/#acheter</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>Licence MIT</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Explorateur affiche le contenu de votre Bureau.</string>
