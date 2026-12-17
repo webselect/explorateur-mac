@@ -14,7 +14,8 @@ App native écrite en Swift / SwiftUI, aucune dépendance.
 - Bouton **⏏ Éjecter** à côté des disques externes. Quand plusieurs volumes sont sur le même disque physique (ex. deux partitions), ils sont reliés par une accolade à **un seul bouton** qui éjecte tout le disque. Une fenêtre ouverte sur un disque éjecté revient au dossier personnel.
 - Vue **Détails** (colonnes triables : Nom, Modifié le, Type, Taille) et vue **Grandes icônes** avec miniatures.
 - Recherche instantanée dans le dossier ; **Entrée** pour chercher aussi dans les sous-dossiers.
-- Clic droit : Ouvrir, Ouvrir avec…, Ouvrir dans une nouvelle fenêtre / un nouvel onglet, Couper/Copier/Coller, Compresser en ZIP, Copier le chemin, Renommer, Supprimer, Propriétés, Ouvrir dans le Terminal.
+- Clic droit dans le vide (vue Détails ou Grandes icônes) : **Nouveau dossier**, **Nouveau fichier ▸** (document texte, Markdown, script shell exécutable, fichier vide), **Ouvrir dans le Terminal** (et dans Ghostty, iTerm, Warp… s'ils sont installés), Coller, Affichage, Trier, Propriétés. Le nouvel élément passe directement en renommage.
+- Clic droit sur un élément : Ouvrir, Ouvrir avec…, Ouvrir dans une nouvelle fenêtre / un nouvel onglet, Couper/Copier/Coller, Compresser en ZIP, Copier le chemin, Renommer, Supprimer, Propriétés, Ouvrir dans le Terminal.
 - Couper/Copier/Coller compatibles avec le Finder.
 - Glisser-déposer entre fenêtres, sur un dossier, ou depuis/vers le Finder : même disque = **déplacer**, autre disque = **copier**. Tenir **⌥** force la copie, **⌘** force le déplacement (même en cours de glisser). Le curseur affiche ＋ pour une copie et une étiquette « Copier vers… / Déplacer vers… » suit la souris, comme sous Windows.
 - Onglets (⌘T), éléments masqués (⇧⌘.), actualisation automatique quand le dossier change.

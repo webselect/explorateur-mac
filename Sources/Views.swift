@@ -223,7 +223,10 @@ struct CommandBar: View {
         HStack(spacing: 2) {
             Menu {
                 Button { model.newFolder() } label: { Label("Dossier", systemImage: "folder.badge.plus") }
-                Button { model.newTextFile() } label: { Label("Document texte", systemImage: "doc.badge.plus") }
+                Divider()
+                ForEach(NewFileKind.allCases) { kind in
+                    Button { model.newFile(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
+                }
             } label: {
                 Label("Nouveau", systemImage: "plus.circle.fill")
             }
@@ -287,7 +290,7 @@ struct CommandBar: View {
                 Button("Tout sélectionner") { model.selectAll() }
                 Button("Copier le chemin d'accès") { model.copyPaths(sel.isEmpty ? [model.current] : sel) }
                 Divider()
-                Button("Ouvrir dans le Terminal") { model.openTerminal(at: model.current) }
+                TerminalMenuItems(model: model, dir: model.current)
                 Button("Afficher dans le Finder") { model.showInFinder(sel.isEmpty ? [model.current] : sel) }
                 Divider()
                 Button("Propriétés") { model.showProperties(sel.count == 1 ? sel[0] : model.current) }
@@ -367,7 +370,7 @@ struct SidebarRow: View {
         .contextMenu {
             Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(place.url) }
             Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(place.url) }
-            Button("Ouvrir dans le Terminal") { model.openTerminal(at: place.url) }
+            TerminalMenuItems(model: model, dir: place.url)
             Divider()
             Button("Propriétés") { model.showProperties(place.url) }
             if let group, group.ejectable {
@@ -555,6 +558,7 @@ struct IconsView: View {
     @ObservedObject private var clipboard = FileClipboard.shared
 
     var body: some View {
+        GeometryReader { geo in
         ScrollView {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 104, maximum: 124), spacing: 6)], spacing: 8) {
                 ForEach(model.displayed) { item in
@@ -572,17 +576,16 @@ struct IconsView: View {
                 }
             }
             .padding(12)
-            .frame(maxWidth: .infinity, alignment: .topLeading)
+            // Toute la hauteur visible, pour que le vide sous les icônes réponde aux clics
+            .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: .topLeading)
+            .contentShape(Rectangle())
+            .onTapGesture { model.releaseTextFocus(); model.selection = [] }
+            .contextMenu { ItemMenu(model: model, targets: []) }
+        }
         }
         .onPreferenceChange(IconFramesKey.self) { frames in
             MainActor.assumeIsolated { model.iconFrames = frames }
         }
-        .background(
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { model.releaseTextFocus(); model.selection = [] }
-                .contextMenu { ItemMenu(model: model, targets: []) }
-        )
     }
 }
 
@@ -626,6 +629,10 @@ struct Thumbnail: View {
             .frame(width: size, height: size)
             .task(id: url) {
                 image = nil
+                // Aperçu seulement pour les images, vidéos et PDF ; les autres gardent leur icône
+                // (un petit fichier texte donnerait une page blanche invisible sur fond blanc)
+                guard let type = UTType(filenameExtension: url.pathExtension),
+                      type.conforms(to: .image) || type.conforms(to: .movie) || type.conforms(to: .pdf) else { return }
                 let req = QLThumbnailGenerator.Request(
                     fileAt: url, size: CGSize(width: size, height: size),
                     scale: NSScreen.main?.backingScaleFactor ?? 2, representationTypes: .thumbnail)
@@ -644,6 +651,17 @@ struct ItemMenu: View {
 
     var body: some View {
         if targets.isEmpty {
+            Button("Nouveau dossier") { model.newFolder() }
+            Menu("Nouveau fichier") {
+                ForEach(NewFileKind.allCases) { kind in
+                    Button { model.newFile(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
+                }
+            }
+            TerminalMenuItems(model: model, dir: model.current)
+            Divider()
+            Button("Coller") { model.paste() }
+                .disabled(!FileClipboard.shared.hasFiles)
+            Divider()
             Menu("Affichage") {
                 Button("Grandes icônes") { model.viewMode = .icons }
                 Button("Détails") { model.viewMode = .details }
@@ -655,15 +673,6 @@ struct ItemMenu: View {
             }
             Button("Actualiser") { model.reload() }
             Divider()
-            Button("Coller") { model.paste() }
-                .disabled(!FileClipboard.shared.hasFiles)
-            Divider()
-            Menu("Nouveau") {
-                Button("Dossier") { model.newFolder() }
-                Button("Document texte") { model.newTextFile() }
-            }
-            Divider()
-            Button("Ouvrir dans le Terminal") { model.openTerminal(at: model.current) }
             Button("Afficher dans le Finder") { model.showInFinder([model.current]) }
             Button("Copier le chemin d'accès") { model.copyPaths([model.current]) }
             Divider()
@@ -676,7 +685,7 @@ struct ItemMenu: View {
                 if it.isFolder {
                     Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(it.url) }
                     Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(it.url) }
-                    Button("Ouvrir dans le Terminal") { model.openTerminal(at: it.url) }
+                    TerminalMenuItems(model: model, dir: it.url)
                 } else {
                     OpenWithMenu(model: model, url: it.url)
                 }
@@ -699,6 +708,28 @@ struct ItemMenu: View {
             Button("Afficher dans le Finder") { model.showInFinder(urls) }
             if list.count == 1 {
                 Button("Propriétés") { model.showProperties(urls[0]) }
+            }
+        }
+    }
+}
+
+/// « Ouvrir dans le Terminal » ; si plusieurs terminaux sont installés, un élément par terminal
+/// (jusqu'à deux), sinon un sous-menu.
+struct TerminalMenuItems: View {
+    let model: ExplorerModel
+    let dir: URL
+
+    var body: some View {
+        let terms = TerminalApp.installed
+        if terms.count <= 2 {
+            ForEach(terms) { t in
+                Button(t.name == "Terminal" ? "Ouvrir dans le Terminal" : "Ouvrir dans \(t.name)") {
+                    model.openTerminal(at: dir, app: t)
+                }
+            }
+        } else {
+            Menu("Ouvrir dans un terminal") {
+                ForEach(terms) { t in Button(t.name) { model.openTerminal(at: dir, app: t) } }
             }
         }
     }

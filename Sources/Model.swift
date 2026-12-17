@@ -144,7 +144,9 @@ enum FileOps {
             let urls = try FileManager.default.contentsOfDirectory(
                 at: dir, includingPropertiesForKeys: FileItem.resourceKeys,
                 options: showHidden ? [] : [.skipsHiddenFiles])
-            return (urls.compactMap(FileItem.init(url:)), nil)
+            // URL rebâties depuis le dossier affiché : même forme que celles qu'on crée
+            // (pas de « / » final, pas de /private devant /tmp), pour retrouver un élément créé ou collé
+            return (urls.compactMap { FileItem(url: dir.appendingPathComponent($0.lastPathComponent, isDirectory: false)) }, nil)
         } catch {
             let ns = error as NSError
             if ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError {
@@ -500,9 +502,9 @@ final class ExplorerModel: ObservableObject {
         if panel.runModal() == .OK, let app = panel.url { open(url, with: app) }
     }
 
-    func openTerminal(at dir: URL) {
-        guard let term = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else { return }
-        NSWorkspace.shared.open([dir], withApplicationAt: term, configuration: NSWorkspace.OpenConfiguration())
+    func openTerminal(at dir: URL, app: TerminalApp? = nil) {
+        guard let term = app ?? TerminalApp.installed.first else { return }
+        NSWorkspace.shared.open([dir], withApplicationAt: term.url, configuration: NSWorkspace.OpenConfiguration())
     }
 
     func showInFinder(_ urls: [URL]) { NSWorkspace.shared.activateFileViewerSelecting(urls) }
@@ -592,13 +594,21 @@ final class ExplorerModel: ObservableObject {
         } catch { alertMessage = error.localizedDescription }
     }
 
-    func newTextFile() {
-        let dest = FileOps.uniqueDestination(for: "Nouveau document texte.txt", in: current, isDirectory: false, copySuffix: false)
-        if FileManager.default.createFile(atPath: dest.path, contents: Data()) {
-            reload(select: [dest]) { [weak self] in
-                self?.renaming = self?.items.first { $0.url == dest }
-            }
-        } else { alertMessage = "Impossible de créer le fichier ici." }
+    func newTextFile() { newFile(.text) }
+
+    /// Crée un fichier du type choisi puis ouvre aussitôt le renommage (comme sous Windows).
+    func newFile(_ kind: NewFileKind, in dir: URL? = nil) {
+        let dir = dir ?? current
+        let dest = FileOps.uniqueDestination(for: kind.defaultName, in: dir, isDirectory: false, copySuffix: false)
+        let attrs: [FileAttributeKey: Any]? = kind.executable ? [.posixPermissions: 0o755] : nil
+        guard FileManager.default.createFile(atPath: dest.path, contents: Data(kind.contents.utf8), attributes: attrs) else {
+            alertMessage = "Impossible de créer le fichier ici."
+            return
+        }
+        guard dir.standardizedFileURL == current else { return }
+        reload(select: [dest]) { [weak self] in
+            self?.renaming = self?.items.first { $0.url == dest }
+        }
     }
 
     func beginRename(_ urls: [URL]) {
@@ -812,6 +822,57 @@ final class Places: ObservableObject {
                 alert.runModal()
             }
         }
+    }
+}
+
+// MARK: - Nouveaux fichiers et terminaux
+
+enum NewFileKind: CaseIterable, Identifiable {
+    case text, markdown, shell, empty
+    var id: Self { self }
+
+    var title: String {
+        switch self {
+        case .text: "Document texte"
+        case .markdown: "Document Markdown"
+        case .shell: "Script shell"
+        case .empty: "Fichier vide"
+        }
+    }
+    var symbol: String {
+        switch self {
+        case .text: "doc.text"
+        case .markdown: "text.badge.star"
+        case .shell: "terminal"
+        case .empty: "doc"
+        }
+    }
+    var defaultName: String {
+        switch self {
+        case .text: "Nouveau document texte.txt"
+        case .markdown: "Nouveau document.md"
+        case .shell: "nouveau-script.sh"
+        case .empty: "Nouveau fichier"
+        }
+    }
+    var contents: String { self == .shell ? "#!/bin/zsh\n\n" : "" }
+    var executable: Bool { self == .shell }
+}
+
+/// Terminaux installés, le Terminal d'Apple en premier.
+struct TerminalApp: Identifiable, Hashable {
+    let name: String
+    let url: URL
+    var id: URL { url }
+
+    private static let bundleIDs = [
+        "com.apple.Terminal", "com.mitchellh.ghostty", "com.googlecode.iterm2", "dev.warp.Warp-Stable",
+        "net.kovidgoyal.kitty", "com.github.wez.wezterm", "org.alacritty", "co.zeit.hyper",
+    ]
+
+    @MainActor static let installed: [TerminalApp] = bundleIDs.compactMap { id in
+        guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) else { return nil }
+        return TerminalApp(name: FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: ""), url: url)
     }
 }
 
