@@ -1,6 +1,6 @@
 # Explorateur pour Mac
 
-Un explorateur de fichiers pour macOS qui reprend l'ergonomie de l'**Explorateur de fichiers de Windows** : barre d'adresse cliquable, barre de commandes, volet « Accès rapide », vue Détails, et surtout le raccourci **⊞ Windows + E** (⌘E sur Mac) pour ouvrir une nouvelle fenêtre de n'importe où.
+Un explorateur de fichiers pour macOS qui reprend l'ergonomie de l'**Explorateur de fichiers de Windows** : barre d'adresse cliquable, barre de commandes, volet « Accès rapide », vue Détails, et surtout le raccourci **Windows + E** (⌘E sur Mac) pour ouvrir une nouvelle fenêtre de n'importe où.
 
 App native écrite en Swift / SwiftUI, aucune dépendance.
 

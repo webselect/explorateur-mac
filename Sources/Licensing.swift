@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 import CryptoKit
 
-// Essai façon WinRAR : 60 jours d'essai, puis l'app reste entièrement utilisable ;
+// Essai sans blocage : 60 jours d'essai, puis l'app reste entièrement utilisable ;
 // un rappel invite à acheter une licence (au plus une fois toutes les 5 heures). Une clé de licence
 // signée (vérifiée hors ligne) supprime le rappel.
 //
@@ -272,7 +272,7 @@ final class Licensing: ObservableObject {
         NSApp.activate()
     }
 
-    /// Rappel façon WinRAR, en feuille sur la fenêtre : n'empêche jamais d'utiliser l'app.
+    /// Rappel discret, en feuille sur la fenêtre : n'empêche jamais d'utiliser l'app.
     func remindIfNeeded(on window: NSWindow) {
         guard shouldRemind(), window.attachedSheet == nil else { return }
         markReminded()
