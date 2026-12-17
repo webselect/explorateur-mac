@@ -1,4 +1,4 @@
-// Dessine l'icône de l'app (dossier jaune façon Windows) en PNG 1024×1024.
+// Dessine l'icône de l'app (dessin original : dossier jaune sur fond bleu) en PNG 1024×1024.
 import AppKit
 
 let out = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "icon_1024.png"

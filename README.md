@@ -84,7 +84,7 @@ Au premier accès au Bureau, aux Documents ou aux Téléchargements, macOS deman
 
 ## Essai gratuit et licence
 
-Comme WinRAR : **60 jours d'essai**, puis Explorateur **reste entièrement utilisable**.
+**60 jours d'essai**, puis Explorateur **reste entièrement utilisable**.
 Après l'essai, un rappel invite à acheter une licence (au plus une fois toutes les 5 heures, à l'ouverture
 d'une fenêtre ; il se ferme d'un clic). Une clé de licence le supprime définitivement.
 
@@ -109,3 +109,7 @@ La page « Acheter une licence » se règle avec la clé `ExplorateurPurchaseURL
 ## Licence du code
 
 MIT
+
+## Marques
+
+Windows et Explorateur de fichiers (File Explorer) sont des marques de Microsoft Corporation. Mac, macOS et Finder sont des marques d'Apple Inc. Ces noms servent seulement à décrire la compatibilité et l'ergonomie d'Explorateur, un logiciel indépendant qui n'est ni affilié à Microsoft ou à Apple, ni approuvé par ces entreprises. L'icône d'Explorateur est un dessin original (`tools/make_icon.swift`).
