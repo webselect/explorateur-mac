@@ -3,12 +3,24 @@ import SwiftUI
 import CryptoKit
 
 // Essai façon WinRAR : 60 jours d'essai, puis l'app reste entièrement utilisable ;
-// un rappel invite à acheter une licence (au plus une fois par jour). Une clé de licence
+// un rappel invite à acheter une licence (au plus une fois toutes les 5 heures). Une clé de licence
 // signée (vérifiée hors ligne) supprime le rappel.
+//
+// Parrainage : chaque installation a un jeton secret (UUID) et un code public dérivé (6 caractères).
+// Un ami qui entre ce code et utilise l'app 3 jours différents retire 5 $ du prix du parrain
+// (calcul et compteur côté site : site/lib/referral.js).
 
 struct LicenseInfo: Equatable {
     let name: String
     let email: String
+}
+
+/// Ce que le site sait des parrainages de cette installation.
+struct ReferralStatus: Equatable {
+    let count: Int
+    let price: String
+    let free: Bool
+    let redeemed: Bool
 }
 
 @MainActor
@@ -16,28 +28,57 @@ final class Licensing: ObservableObject {
     static let shared = Licensing()
 
     static let trialDays = 60
+    static let reminderInterval: TimeInterval = 5 * 3600
+    static let referralDaysRequired = 3
     /// Clé publique Ed25519 : vérifie les clés générées avec tools/license.swift (la clé privée n'est pas dans le dépôt).
     nonisolated private static let publicKeyBase64 = "gAfijageDu+IK+/MFWlRVCeQzbsqvUptrINyJvnx59E="
 
-    /// Page d'achat : clé « ExplorateurPurchaseURL » de Info.plist.
-    static var purchaseURL: URL {
-        if let s = Bundle.main.object(forInfoDictionaryKey: "ExplorateurPurchaseURL") as? String, let u = URL(string: s) { return u }
-        return URL(string: "https://github.com/webselect/explorateur-mac#licence")!
+    /// Site de vente : clé « ExplorateurSiteURL » de Info.plist (réglage du même nom pour tester en local).
+    static var siteURL: String {
+        let s = UserDefaults.standard.string(forKey: "ExplorateurSiteURL")
+            ?? Bundle.main.object(forInfoDictionaryKey: "ExplorateurSiteURL") as? String
+            ?? "https://explorateur.andreparent.com"
+        return s.hasSuffix("/") ? String(s.dropLast()) : s
     }
 
+    /// Page d'achat ; le jeton permet au site d'appliquer les rabais de parrainage de cette installation.
+    var purchaseURL: URL { URL(string: "\(Self.siteURL)/?t=\(installToken)#acheter")! }
+    var referralLink: String { "\(Self.siteURL)/?ref=\(referralCode)" }
+
     @Published private(set) var license: LicenseInfo?
+    @Published private(set) var referralStatus: ReferralStatus?
+    @Published private(set) var referredBy: String?
+    @Published private(set) var referralClaimed = false
+    @Published var referralMessage: String?
+    private var claimInFlight = false
 
     private let defaults = UserDefaults.standard
     private enum Key {
         static let trialStart = "trialStart"
         static let licenseKey = "licenseKey"
         static let lastReminder = "lastTrialReminder"
+        static let installToken = "installToken"
+        static let referredBy = "referredBy"
+        static let referralClaimed = "referralClaimed"
+        static let usageDays = "usageDays"
     }
+
+    let installToken: String
+    let referralCode: String
 
     private init() {
         if defaults.object(forKey: Key.trialStart) == nil {
             defaults.set(Date(), forKey: Key.trialStart)
         }
+        if let t = defaults.string(forKey: Key.installToken) {
+            installToken = t
+        } else {
+            installToken = UUID().uuidString.uppercased()
+            defaults.set(installToken, forKey: Key.installToken)
+        }
+        referralCode = Self.referralCode(for: installToken)
+        referredBy = defaults.string(forKey: Key.referredBy)
+        referralClaimed = defaults.bool(forKey: Key.referralClaimed)
         if let key = defaults.string(forKey: Key.licenseKey) {
             license = Self.verify(key)
         }
@@ -62,10 +103,11 @@ final class Licensing: ObservableObject {
         return "Version d'essai : \(daysLeft) jour\(daysLeft > 1 ? "s" : "") restant\(daysLeft > 1 ? "s" : "")"
     }
 
-    /// Rappel au plus une fois par jour, seulement une fois l'essai terminé.
+    /// Rappel au plus une fois toutes les 5 heures, seulement une fois l'essai terminé.
     func shouldRemind() -> Bool {
         guard trialExpired else { return false }
-        if let last = defaults.object(forKey: Key.lastReminder) as? Date, Calendar.current.isDateInToday(last) { return false }
+        if let last = defaults.object(forKey: Key.lastReminder) as? Date,
+           Date().timeIntervalSince(last) < Self.reminderInterval { return false }
         return true
     }
 
@@ -110,11 +152,102 @@ final class Licensing: ObservableObject {
         return Data(base64Encoded: t)
     }
 
+    // MARK: Parrainage
+
+    private static let codeAlphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+
+    /// Code public dérivé du jeton : 6 premiers octets du SHA-256, 5 bits chacun (même calcul que le site).
+    static func referralCode(for token: String) -> String {
+        String(SHA256.hash(data: Data(token.utf8)).prefix(6).map { codeAlphabet[Int($0 & 31)] })
+    }
+
+    static func normalizeCode(_ raw: String) -> String? {
+        let c = raw.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+        guard c.count == 6, c.allSatisfy({ codeAlphabet.contains($0) }) else { return nil }
+        return c
+    }
+
+    var usageDays: [String] { defaults.stringArray(forKey: Key.usageDays) ?? [] }
+
+    /// Appelé à chaque ouverture de fenêtre : compte les jours d'utilisation (pour valider un parrainage).
+    func recordUsage() {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        f.locale = Locale(identifier: "en_US_POSIX")
+        let today = f.string(from: Date())
+        var days = usageDays
+        if !days.contains(today) {
+            days.append(today)
+            defaults.set(Array(days.suffix(10)), forKey: Key.usageDays)
+        }
+        Task { await claimReferralIfReady() }
+    }
+
+    /// Enregistre le code d'un ami (lien explorateur://parrain/CODE ou saisie). Retourne un message d'erreur, ou nil.
+    @discardableResult
+    func setReferrer(_ raw: String) -> String? {
+        guard let code = Self.normalizeCode(raw) else {
+            referralMessage = "Ce code de parrainage n'est pas valide (6 caractères)."
+            return referralMessage
+        }
+        guard code != referralCode else {
+            referralMessage = "C'est votre propre code : partagez-le plutôt avec vos amis !"
+            return referralMessage
+        }
+        if referralClaimed {
+            referralMessage = "Votre parrainage a déjà été compté."
+            return referralMessage
+        }
+        referredBy = code
+        defaults.set(code, forKey: Key.referredBy)
+        referralMessage = nil
+        Task { await claimReferralIfReady() }
+        return nil
+    }
+
+    /// Après 3 jours d'utilisation, signale une seule fois au site que l'ami utilise l'app.
+    func claimReferralIfReady() async {
+        guard let ref = referredBy, !referralClaimed, !claimInFlight,
+              usageDays.count >= Self.referralDaysRequired,
+              let url = URL(string: "\(Self.siteURL)/api/referral/activate") else { return }
+        claimInFlight = true
+        defer { claimInFlight = false }
+        var req = URLRequest(url: url)
+        req.httpMethod = "POST"
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.httpBody = try? JSONSerialization.data(withJSONObject: ["token": installToken, "ref": ref])
+        guard let (data, resp) = try? await URLSession.shared.data(for: req),
+              let http = resp as? HTTPURLResponse else { return } // hors ligne : on réessaiera plus tard
+        let body = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if http.statusCode == 200 {
+            referralClaimed = true
+            defaults.set(true, forKey: Key.referralClaimed)
+        } else if (400..<500).contains(http.statusCode) {
+            // Refus définitif (déjà compté depuis ce réseau, propre code…) : on n'insiste pas
+            referralClaimed = true
+            defaults.set(true, forKey: Key.referralClaimed)
+            referralMessage = body?["error"] as? String
+        }
+    }
+
+    /// Nombre d'amis comptés et prix actuel, depuis le site.
+    func refreshReferralStatus() async {
+        guard let url = URL(string: "\(Self.siteURL)/api/referral/status?code=\(referralCode)"),
+              let (data, resp) = try? await URLSession.shared.data(from: url),
+              (resp as? HTTPURLResponse)?.statusCode == 200,
+              let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+        referralStatus = ReferralStatus(count: json["count"] as? Int ?? 0,
+                                        price: json["price"] as? String ?? "",
+                                        free: json["free"] as? Bool ?? false,
+                                        redeemed: json["redeemed"] as? Bool ?? false)
+    }
+
     // MARK: Interface
 
     private var licenseWindow: NSWindow?
 
     func showLicenseWindow() {
+        Task { await refreshReferralStatus() }
         if let w = licenseWindow {
             w.makeKeyAndOrderFront(nil)
             NSApp.activate()
@@ -148,14 +281,18 @@ final class Licensing: ObservableObject {
         Explorateur reste entièrement utilisable. Si vous l'appréciez et l'utilisez \
         régulièrement, merci d'acheter une licence : elle soutient son développement \
         et supprime ce rappel.
+
+        Astuce : chaque ami qui utilise Explorateur grâce à votre lien retire 5 $ \
+        du prix. Avec 3 amis, la licence est gratuite.
         """
         alert.icon = NSApp.applicationIconImage
         alert.addButton(withTitle: "Fermer")
         alert.addButton(withTitle: "Acheter une licence…")
-        alert.addButton(withTitle: "Saisir une clé…")
+        alert.addButton(withTitle: "Parrainage et clé…")
+        let purchase = purchaseURL
         alert.beginSheetModal(for: window) { response in
             switch response {
-            case .alertSecondButtonReturn: NSWorkspace.shared.open(Self.purchaseURL)
+            case .alertSecondButtonReturn: NSWorkspace.shared.open(purchase)
             case .alertThirdButtonReturn: Task { @MainActor in Licensing.shared.showLicenseWindow() }
             default: break
             }
@@ -193,25 +330,30 @@ struct LicenseView: View {
                     Spacer()
                     Button("Retirer la licence de ce Mac") { licensing.unregister() }
                 }
+                Divider()
+                ReferralSection(licensing: licensing)
             } else {
                 Text(licensing.trialExpired
                      ? "L'essai est terminé, mais Explorateur reste utilisable. Une licence supprime le rappel et soutient le projet."
                      : "Toutes les fonctions sont disponibles pendant l'essai, et le restent ensuite. Une licence supprime le rappel de fin d'essai.")
                     .fixedSize(horizontal: false, vertical: true)
 
+                ReferralSection(licensing: licensing)
+                Divider()
+
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Clé de licence").font(.headline)
                     TextField("EXPL-…", text: $keyText, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .font(.system(.body, design: .monospaced))
-                        .lineLimit(3...5)
+                        .lineLimit(2...4)
                     if let error {
                         Text(error).foregroundStyle(.red).font(.callout)
                     }
                 }
 
                 HStack {
-                    Button("Acheter une licence…") { NSWorkspace.shared.open(Licensing.purchaseURL) }
+                    Button(buyTitle) { NSWorkspace.shared.open(licensing.purchaseURL) }
                     Spacer()
                     Button("Enregistrer") {
                         if licensing.register(keyText) == nil {
@@ -227,6 +369,84 @@ struct LicenseView: View {
             }
         }
         .padding(22)
-        .frame(width: 460)
+        .frame(width: 500)
+    }
+
+    private var buyTitle: String {
+        guard let st = licensing.referralStatus else { return "Acheter une licence…" }
+        return st.free ? "Obtenir ma licence gratuite…" : "Acheter une licence (\(st.price))…"
+    }
+}
+
+/// Lien de parrainage, compteur d'amis et code d'un ami.
+struct ReferralSection: View {
+    @ObservedObject var licensing: Licensing
+    @State private var copied = false
+    @State private var friendCode = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Parrainage", systemImage: "gift").font(.headline)
+
+            Text(summary)
+                .foregroundStyle(licensing.referralStatus?.free == true ? .green : .primary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            HStack(spacing: 8) {
+                Text(licensing.referralLink)
+                    .font(.system(.callout, design: .monospaced))
+                    .textSelection(.enabled)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .padding(.horizontal, 8).padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
+                    .overlay(RoundedRectangle(cornerRadius: 6).stroke(Color.secondary.opacity(0.3)))
+                Button(copied ? "Copié ✓" : "Copier le lien") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(licensing.referralLink, forType: .string)
+                    copied = true
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { copied = false }
+                }
+            }
+
+            if let ref = licensing.referredBy {
+                Label(licensing.referralClaimed
+                      ? "Parrainé par \(ref) : c'est compté, merci !"
+                      : "Parrainé par \(ref) : comptera après \(Licensing.referralDaysRequired) jours d'utilisation (\(min(licensing.usageDays.count, Licensing.referralDaysRequired))/\(Licensing.referralDaysRequired)).",
+                      systemImage: licensing.referralClaimed ? "checkmark.circle" : "hourglass")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack(spacing: 8) {
+                    Text("Un ami vous a recommandé l'app ?").font(.callout)
+                    TextField("Code", text: $friendCode)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(.callout, design: .monospaced))
+                        .frame(width: 90)
+                        .onSubmit(submitFriend)
+                    Button("Valider", action: submitFriend)
+                        .disabled(friendCode.trimmingCharacters(in: .whitespaces).isEmpty)
+                }
+            }
+            if let msg = licensing.referralMessage {
+                Text(msg).font(.callout).foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private var summary: String {
+        let base = "Chaque ami qui utilise Explorateur avec votre lien retire 5 $ de votre prix ; avec 3 amis, la licence est gratuite."
+        guard let st = licensing.referralStatus, !licensing.isRegistered else {
+            return licensing.isRegistered ? "Recommandez Explorateur : vos amis peuvent l'essayer gratuitement 60 jours." : base
+        }
+        if st.count == 0 { return base }
+        if st.redeemed { return "Vos parrainages ont déjà servi pour une licence. Entrez la clé reçue ci-dessous." }
+        let amis = "\(st.count) ami\(st.count > 1 ? "s" : "") parrainé\(st.count > 1 ? "s" : "")"
+        return st.free ? "\(amis) : votre licence est gratuite !" : "\(amis) : votre prix est maintenant de \(st.price)."
+    }
+
+    private func submitFriend() {
+        if licensing.setReferrer(friendCode) == nil { friendCode = "" }
     }
 }

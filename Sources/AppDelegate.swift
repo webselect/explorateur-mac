@@ -144,6 +144,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls {
+            // Lien de parrainage : explorateur://parrain/CODE
+            if url.scheme == "explorateur" {
+                if url.host == "parrain" { Licensing.shared.setReferrer(url.lastPathComponent) }
+                Licensing.shared.showLicenseWindow()
+                continue
+            }
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
                 openWindow(at: url)
@@ -180,7 +186,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for delay in [0.05, 0.3] {
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak wc] in wc?.focusFileList() }
         }
-        // Essai terminé : rappel (au plus une fois par jour), sans jamais bloquer
+        Licensing.shared.recordUsage()
+        // Essai terminé : rappel (au plus une fois toutes les 5 heures), sans jamais bloquer
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak win] in
             if let win, win.isVisible { Licensing.shared.remindIfNeeded(on: win) }
         }

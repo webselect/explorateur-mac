@@ -13,7 +13,16 @@
 	<key>CFBundleVersion</key><string>1</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><true/>
-	<key>ExplorateurPurchaseURL</key><string>https://explorateur.andreparent.com/#acheter</string>
+	<key>ExplorateurSiteURL</key><string>https://explorateur.andreparent.com</string>
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key><string>io.github.webselect.explorateur</string>
+			<key>CFBundleURLSchemes</key><array><string>explorateur</string></array>
+		</dict>
+	</array>
+	<key>NSAppTransportSecurity</key>
+	<dict><key>NSAllowsLocalNetworking</key><true/></dict>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSHumanReadableCopyright</key><string>Licence MIT</string>
 	<key>NSDesktopFolderUsageDescription</key><string>Explorateur affiche le contenu de votre Bureau.</string>
