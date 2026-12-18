@@ -471,7 +471,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         m.open(m.selection)
     }
     @objc func openSelectionNewWindow(_ sender: Any?) {
-        activeModel?.selectedItems.filter(\.isFolder).forEach { openWindow(at: $0.url) }
+        activeModel?.selectedItems.filter(\.isFolder).forEach { openWindow(at: $0.folderURL) }
     }
     @objc func rename(_ sender: Any?) { if let m = activeModel { m.beginRename(m.selectedURLs) } }
     @objc func properties(_ sender: Any?) {

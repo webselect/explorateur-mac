@@ -122,13 +122,16 @@ final class DropTargetView: NSView {
         if model.viewMode == .details, let table = window?.contentView?.firstTableView() {
             let p = table.convert(windowPoint, from: nil)
             let row = table.row(at: p)
-            if row >= 0, row < model.displayed.count, model.displayed[row].isFolder {
-                return (model.displayed[row].url, convert(table.rect(ofRow: row), from: table))
+            // Un alias glissé sur lui-même ne doit pas partir dans le dossier qu'il vise
+            if row >= 0, row < model.displayed.count, model.displayed[row].isFolder,
+               !cachedSources.contains(model.displayed[row].url.standardizedFileURL) {
+                return (model.displayed[row].folderURL, convert(table.rect(ofRow: row), from: table))
             }
         } else if model.viewMode == .icons {
             for (url, frame) in model.iconFrames where frame.contains(local) {
-                if let item = model.displayed.first(where: { $0.url == url }), item.isFolder {
-                    return (url, frame)
+                if let item = model.displayed.first(where: { $0.url == url }), item.isFolder,
+                   !cachedSources.contains(item.url.standardizedFileURL) {
+                    return (item.folderURL, frame)
                 }
             }
         }

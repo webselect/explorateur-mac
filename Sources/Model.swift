@@ -12,6 +12,11 @@ struct FileItem: Identifiable, Hashable {
     let name: String
     let isFolder: Bool      // dossier navigable (les paquets .app sont traités comme des fichiers)
     let isPackage: Bool
+    /// Dossier visé quand l'élément est un alias ou un lien symbolique vers un dossier (ex. Dropbox, Google Drive).
+    /// On y navigue dans l'app ; copier, renommer ou supprimer agit toujours sur l'alias lui-même.
+    let target: URL?
+    /// Dossier où aller quand on ouvre l'élément.
+    var folderURL: URL { target ?? url }
     let size: Int64         // -1 pour les dossiers
     let modified: Date
     let created: Date?
@@ -21,26 +26,63 @@ struct FileItem: Identifiable, Hashable {
     static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .fileSizeKey,
         .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+        .isAliasFileKey, .isSymbolicLinkKey,
     ]
 
     init?(url: URL) {
         guard let v = try? url.resourceValues(forKeys: Set(FileItem.resourceKeys)) else { return nil }
         self.url = url
         name = url.lastPathComponent
-        let isDir = v.isDirectory ?? false
-        isPackage = v.isPackage ?? false
-        isFolder = isDir && !isPackage
+        var isDir = v.isDirectory ?? false
+        var isPkg = v.isPackage ?? false
+        var target: URL?
+        if v.isAliasFile == true || v.isSymbolicLink == true, let t = Self.folderTarget(of: url) {
+            target = t.url
+            isDir = true
+            isPkg = t.isPackage
+        }
+        self.target = target
+        isPackage = isPkg
+        isFolder = isDir && !isPkg
         size = isDir ? -1 : Int64(v.fileSize ?? 0)
         modified = v.contentModificationDate ?? .distantPast
         created = v.creationDate
-        kind = isFolder ? String(localized: "Dossier de fichiers") : (v.localizedTypeDescription ?? String(localized: "Fichier"))
+        if isFolder && target == nil {
+            kind = String(localized: "Dossier de fichiers")
+        } else {
+            kind = v.localizedTypeDescription ?? String(localized: "Fichier")
+        }
+    }
+
+    /// Cible d'un alias ou d'un lien symbolique, si c'est un dossier. Sans fenêtre ni montage de disque réseau,
+    /// pour qu'un alias vers un disque absent ne bloque pas l'affichage.
+    static func folderTarget(of url: URL) -> (url: URL, isPackage: Bool)? {
+        guard let t = try? URL(resolvingAliasFileAt: url, options: [.withoutUI, .withoutMounting]),
+              let tv = try? t.resourceValues(forKeys: [.isDirectoryKey, .isPackageKey]),
+              tv.isDirectory == true else { return nil }
+        return (t.standardizedFileURL, tv.isPackage ?? false)
     }
 
     static func displayName(for url: URL) -> String {
         if url.path == "/" {
             return (try? url.resourceValues(forKeys: [.volumeLocalizedNameKey]).volumeLocalizedName) ?? "Macintosh HD"
         }
+        if url.deletingLastPathComponent().standardizedFileURL.path == cloudStorage.path {
+            return cloudService(url.lastPathComponent).name
+        }
         return FileManager.default.displayName(atPath: url.path)
+    }
+
+    /// Dossier où macOS range un dossier par service en ligne (Dropbox, Google Drive, OneDrive…).
+    static let cloudStorage = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("Library/CloudStorage", isDirectory: true).standardizedFileURL
+
+    /// « GoogleDrive-compte » → (« Google Drive », « compte ») ; « Dropbox » → (« Dropbox », nil).
+    static func cloudService(_ folder: String) -> (name: String, account: String?) {
+        let names = ["GoogleDrive": "Google Drive", "iCloudDrive": "iCloud Drive"]
+        guard let dash = folder.firstIndex(of: "-") else { return (names[folder] ?? folder, nil) }
+        let provider = String(folder[..<dash])
+        return (names[provider] ?? provider, String(folder[folder.index(after: dash)...]))
     }
 }
 
@@ -307,7 +349,9 @@ final class ExplorerModel: ObservableObject {
             alertMessage = String(localized: "Impossible de trouver « \(raw) ». Vérifiez l'orthographe et réessayez.")
             return
         }
-        if isDir.boolValue, FileItem(url: url)?.isFolder ?? true {
+        if let item = FileItem(url: url) {
+            if item.isFolder { navigate(to: item.folderURL) } else { NSWorkspace.shared.open(url) }
+        } else if isDir.boolValue {
             navigate(to: url)
         } else {
             NSWorkspace.shared.open(url)
@@ -472,14 +516,14 @@ final class ExplorerModel: ObservableObject {
     // MARK: Ouverture
 
     func openItem(_ item: FileItem) {
-        if item.isFolder { navigate(to: item.url) } else { NSWorkspace.shared.open(item.url) }
+        if item.isFolder { navigate(to: item.folderURL) } else { NSWorkspace.shared.open(item.url) }
     }
 
     func open(_ urls: Set<URL>) {
         let list = items(for: urls)
         if list.count == 1, let only = list.first { openItem(only); return }
         for it in list {
-            if it.isFolder { AppDelegate.shared.openWindow(at: it.url) } else { NSWorkspace.shared.open(it.url) }
+            if it.isFolder { AppDelegate.shared.openWindow(at: it.folderURL) } else { NSWorkspace.shared.open(it.url) }
         }
     }
 
@@ -708,6 +752,8 @@ final class Places: ObservableObject {
     static let shared = Places()
     @Published private(set) var volumeGroups: [VolumeGroup] = []
     @Published private(set) var ejecting: Set<String> = []
+    /// Dossiers des services en ligne (iCloud Drive, Dropbox, Google Drive, OneDrive…).
+    @Published private(set) var cloud: [Place] = []
     let quickAccess: [Place]
     private let daSession = DASessionCreate(kCFAllocatorDefault)
 
@@ -728,6 +774,11 @@ final class Places: ObservableObject {
             place(URL(fileURLWithPath: "/Applications"), "square.grid.3x3.fill", .indigo),
         ]
         refreshVolumes()
+        refreshCloud()
+        // Un service ajouté ou retiré pendant que l'app tourne : la liste suit au retour dans l'app
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.refreshCloud() }
+        }
         let nc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
             nc.addObserver(forName: n, object: nil, queue: .main) { [weak self] _ in
@@ -756,6 +807,38 @@ final class Places: ObservableObject {
         }
         volumeGroups = groups
         ejecting = ejecting.filter { id in groups.contains { $0.id == id } }
+    }
+
+    /// Les services en ligne de macOS ont chacun un dossier dans ~/Library/CloudStorage
+    /// (« Dropbox », « GoogleDrive-compte », « OneDrive-Personal »…) ; iCloud Drive a le sien à part.
+    func refreshCloud() {
+        let fm = FileManager.default
+        let home = fm.homeDirectoryForCurrentUser
+        var list: [Place] = []
+        let icloud = home.appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)
+        if fm.fileExists(atPath: icloud.path) {
+            list.append(Place(url: icloud.standardizedFileURL, name: FileItem.displayName(for: icloud), symbol: "icloud.fill", tint: .blue))
+        }
+        let storage = FileItem.cloudStorage
+        let dirs = ((try? fm.contentsOfDirectory(at: storage, includingPropertiesForKeys: [.isDirectoryKey, .isWritableKey],
+                                                  options: [.skipsHiddenFiles])) ?? [])
+            .filter { u in
+                let v = try? u.resourceValues(forKeys: [.isDirectoryKey, .isWritableKey])
+                // Les anciennes copies d'iCloud Drive laissées par macOS sont en lecture seule : on les ignore
+                return v?.isDirectory == true && !(u.lastPathComponent.hasPrefix("iCloudDrive-") && v?.isWritable == false)
+            }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        let parts = dirs.map { u -> (url: URL, provider: String, account: String?) in
+            let s = FileItem.cloudService(u.lastPathComponent)
+            return (u, s.name, s.account)
+        }
+        for p in parts {
+            var name = p.provider
+            // Plusieurs comptes du même service : on précise lequel
+            if let account = p.account, parts.filter({ $0.provider == p.provider }).count > 1 { name += " (\(account))" }
+            list.append(Place(url: p.url.standardizedFileURL, name: name, symbol: "cloud.fill", tint: .blue))
+        }
+        if list != cloud { cloud = list }
     }
 
     func group(containing url: URL) -> VolumeGroup? {

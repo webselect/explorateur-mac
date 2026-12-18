@@ -320,6 +320,13 @@ struct SidebarView: View {
                     SidebarRow(place: p, model: model).sidebarInsets()
                 }
             }
+            if !places.cloud.isEmpty {
+                Section("Stockage en ligne") {
+                    ForEach(places.cloud) { p in
+                        SidebarRow(place: p, model: model).sidebarInsets()
+                    }
+                }
+            }
             Section("Ce Mac") {
                 ForEach(places.volumeGroups) { g in
                     VolumeGroupRow(group: g, model: model).sidebarInsets()
@@ -683,9 +690,9 @@ struct ItemMenu: View {
             Button("Ouvrir") { model.open(targets) }
             if list.count == 1, let it = list.first {
                 if it.isFolder {
-                    Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(it.url) }
-                    Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(it.url) }
-                    TerminalMenuItems(model: model, dir: it.url)
+                    Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(it.folderURL) }
+                    Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(it.folderURL) }
+                    TerminalMenuItems(model: model, dir: it.folderURL)
                 } else {
                     OpenWithMenu(model: model, url: it.url)
                 }
@@ -694,7 +701,7 @@ struct ItemMenu: View {
             Button("Couper") { model.copy(urls, cut: true) }
             Button("Copier") { model.copy(urls, cut: false) }
             if list.count == 1, let it = list.first, it.isFolder {
-                Button("Coller dans ce dossier") { model.paste(into: it.url) }
+                Button("Coller dans ce dossier") { model.paste(into: it.folderURL) }
                     .disabled(!FileClipboard.shared.hasFiles)
             }
             Divider()
