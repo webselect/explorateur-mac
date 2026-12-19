@@ -754,7 +754,12 @@ final class Places: ObservableObject {
     @Published private(set) var ejecting: Set<String> = []
     /// Dossiers des services en ligne (iCloud Drive, Dropbox, Google Drive, OneDrive…).
     @Published private(set) var cloud: [Place] = []
-    let quickAccess: [Place]
+    /// Accès rapide : emplacements par défaut et dossiers épinglés, dans l'ordre choisi.
+    @Published private(set) var quickAccess: [Place] = []
+    /// Chemins de l'accès rapide, mémorisés (les dossiers absents, ex. sur un disque débranché, restent gardés).
+    private var pinnedPaths: [String] = []
+    private var defaultQuick: [Place] = []
+    private static let quickAccessKey = "quickAccess"
     private let daSession = DASessionCreate(kCFAllocatorDefault)
 
     private init() {
@@ -763,7 +768,7 @@ final class Places: ObservableObject {
         func place(_ url: URL, _ symbol: String, _ tint: Color) -> Place {
             Place(url: url.standardizedFileURL, name: FileItem.displayName(for: url), symbol: symbol, tint: tint)
         }
-        quickAccess = [
+        defaultQuick = [
             place(dir(.desktopDirectory), "menubar.dock.rectangle", .teal),
             place(dir(.downloadsDirectory), "arrow.down.circle.fill", .green),
             place(dir(.documentDirectory), "doc.text.fill", .blue),
@@ -773,11 +778,13 @@ final class Places: ObservableObject {
             place(fm.homeDirectoryForCurrentUser, "house.fill", .yellow),
             place(URL(fileURLWithPath: "/Applications"), "square.grid.3x3.fill", .indigo),
         ]
+        pinnedPaths = UserDefaults.standard.stringArray(forKey: Self.quickAccessKey) ?? defaultQuick.map(\.url.path)
+        rebuildQuickAccess()
         refreshVolumes()
         refreshCloud()
         // Un service ajouté ou retiré pendant que l'app tourne : la liste suit au retour dans l'app
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.refreshCloud() }
+            Task { @MainActor in self?.refreshCloud(); self?.rebuildQuickAccess() }
         }
         let nc = NSWorkspace.shared.notificationCenter
         for n in [NSWorkspace.didMountNotification, NSWorkspace.didUnmountNotification, NSWorkspace.didRenameVolumeNotification] {
@@ -785,6 +792,64 @@ final class Places: ObservableObject {
                 Task { @MainActor in self?.refreshVolumes() }
             }
         }
+    }
+
+    // MARK: Accès rapide
+
+    private func rebuildQuickAccess() {
+        let fm = FileManager.default
+        let list = pinnedPaths.compactMap { path -> Place? in
+            var isDir: ObjCBool = false
+            guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else { return nil }
+            let url = URL(fileURLWithPath: path, isDirectory: true).standardizedFileURL
+            if let d = defaultQuick.first(where: { $0.url == url }) { return d }
+            if let c = cloud.first(where: { $0.url == url }) { return c }
+            let volume = volumeGroups.lazy.flatMap(\.volumes).first { $0.url == url }
+            return Place(url: url, name: volume?.name ?? FileItem.displayName(for: url),
+                         symbol: volume == nil ? "folder.fill" : "internaldrive.fill", tint: volume == nil ? .blue : .gray)
+        }
+        if list != quickAccess { quickAccess = list }
+    }
+
+    private func saveQuickAccess() {
+        UserDefaults.standard.set(pinnedPaths, forKey: Self.quickAccessKey)
+        rebuildQuickAccess()
+    }
+
+    private static func key(_ url: URL) -> String { url.standardizedFileURL.path }
+
+    func isPinned(_ url: URL) -> Bool { pinnedPaths.contains(Self.key(url)) }
+
+    func pin(_ urls: [URL]) {
+        for u in urls where !isPinned(u) { pinnedPaths.append(Self.key(u)) }
+        saveQuickAccess()
+    }
+
+    func unpin(_ url: URL) {
+        pinnedPaths.removeAll { $0 == Self.key(url) }
+        saveQuickAccess()
+    }
+
+    /// Monte (-1) ou descend (+1) un emplacement parmi ceux qui sont affichés.
+    func move(_ url: URL, by offset: Int) {
+        let shown = quickAccess.map { Self.key($0.url) }
+        guard let i = shown.firstIndex(of: Self.key(url)), shown.indices.contains(i + offset),
+              let from = pinnedPaths.firstIndex(of: shown[i]),
+              let to = pinnedPaths.firstIndex(of: shown[i + offset]) else { return }
+        pinnedPaths.swapAt(from, to)
+        saveQuickAccess()
+    }
+
+    func canMove(_ url: URL, by offset: Int) -> Bool {
+        guard let i = quickAccess.firstIndex(where: { $0.url == url.standardizedFileURL }) else { return false }
+        return quickAccess.indices.contains(i + offset)
+    }
+
+    var isDefaultQuickAccess: Bool { pinnedPaths == defaultQuick.map(\.url.path) }
+
+    func resetQuickAccess() {
+        pinnedPaths = defaultQuick.map(\.url.path)
+        saveQuickAccess()
     }
 
     func refreshVolumes() {
@@ -807,6 +872,7 @@ final class Places: ObservableObject {
         }
         volumeGroups = groups
         ejecting = ejecting.filter { id in groups.contains { $0.id == id } }
+        rebuildQuickAccess()
     }
 
     /// Les services en ligne de macOS ont chacun un dossier dans ~/Library/CloudStorage
@@ -838,7 +904,7 @@ final class Places: ObservableObject {
             if let account = p.account, parts.filter({ $0.provider == p.provider }).count > 1 { name += " (\(account))" }
             list.append(Place(url: p.url.standardizedFileURL, name: name, symbol: "cloud.fill", tint: .blue))
         }
-        if list != cloud { cloud = list }
+        if list != cloud { cloud = list; rebuildQuickAccess() }
     }
 
     func group(containing url: URL) -> VolumeGroup? {

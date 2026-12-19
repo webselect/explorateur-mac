@@ -315,9 +315,15 @@ struct SidebarView: View {
 
     var body: some View {
         List {
-            Section("Accès rapide") {
+            Section {
                 ForEach(places.quickAccess) { p in
-                    SidebarRow(place: p, model: model).sidebarInsets()
+                    SidebarRow(place: p, model: model, inQuickAccess: true).sidebarInsets()
+                }
+            } header: {
+                // Même si tout a été retiré, un clic droit sur le titre permet de revenir aux emplacements par défaut
+                Text("Accès rapide").contextMenu {
+                    Button("Rétablir l'accès rapide par défaut") { places.resetQuickAccess() }
+                        .disabled(places.isDefaultQuickAccess)
                 }
             }
             if !places.cloud.isEmpty {
@@ -348,6 +354,7 @@ struct SidebarRow: View {
     let place: Place
     @ObservedObject var model: ExplorerModel
     var group: VolumeGroup? = nil
+    var inQuickAccess = false
     @State private var hover = false
     @State private var dropTarget = false
 
@@ -378,6 +385,8 @@ struct SidebarRow: View {
             Button("Ouvrir dans une nouvelle fenêtre") { model.openInNewWindow(place.url) }
             Button("Ouvrir dans un nouvel onglet") { model.openInNewTab(place.url) }
             TerminalMenuItems(model: model, dir: place.url)
+            Divider()
+            QuickAccessMenuItems(urls: [place.url], inQuickAccess: inQuickAccess)
             Divider()
             Button("Propriétés") { model.showProperties(place.url) }
             if let group, group.ejectable {
@@ -682,6 +691,7 @@ struct ItemMenu: View {
             Divider()
             Button("Afficher dans le Finder") { model.showInFinder([model.current]) }
             Button("Copier le chemin d'accès") { model.copyPaths([model.current]) }
+            QuickAccessMenuItems(urls: [model.current])
             Divider()
             Button("Propriétés") { model.showProperties(model.current) }
         } else {
@@ -704,6 +714,10 @@ struct ItemMenu: View {
                 Button("Coller dans ce dossier") { model.paste(into: it.folderURL) }
                     .disabled(!FileClipboard.shared.hasFiles)
             }
+            if list.allSatisfy(\.isFolder) {
+                Divider()
+                QuickAccessMenuItems(urls: list.map(\.folderURL))
+            }
             Divider()
             Button("Compresser dans un fichier ZIP") { model.compress(urls) }
             Button("Copier le chemin d'accès") { model.copyPaths(urls) }
@@ -716,6 +730,31 @@ struct ItemMenu: View {
             if list.count == 1 {
                 Button("Propriétés") { model.showProperties(urls[0]) }
             }
+        }
+    }
+}
+
+/// « Épingler à l'accès rapide » / « Retirer de l'accès rapide » ; dans l'accès rapide lui-même,
+/// on peut aussi réordonner les emplacements et revenir à la liste par défaut.
+struct QuickAccessMenuItems: View {
+    let urls: [URL]
+    var inQuickAccess = false
+    @ObservedObject private var places = Places.shared
+
+    var body: some View {
+        if urls.count == 1, let url = urls.first, places.isPinned(url) {
+            Button("Retirer de l'accès rapide") { places.unpin(url) }
+            if inQuickAccess {
+                Button("Monter") { places.move(url, by: -1) }
+                    .disabled(!places.canMove(url, by: -1))
+                Button("Descendre") { places.move(url, by: 1) }
+                    .disabled(!places.canMove(url, by: 1))
+            }
+        } else if urls.contains(where: { !places.isPinned($0) }) {
+            Button("Épingler à l'accès rapide") { places.pin(urls) }
+        }
+        if inQuickAccess && !places.isDefaultQuickAccess {
+            Button("Rétablir l'accès rapide par défaut") { places.resetQuickAccess() }
         }
     }
 }
