@@ -21,7 +21,8 @@ final class DragState: ObservableObject {
 
 extension NSView {
     func firstTableView() -> NSTableView? {
-        if let t = self as? NSTableView { return t }
+        // La liste de fichiers a plusieurs colonnes ; le volet latéral, une seule. Leur ordre dépend du thème.
+        if let t = self as? NSTableView { return t.numberOfColumns > 1 ? t : nil }
         for sub in subviews { if let t = sub.firstTableView() { return t } }
         return nil
     }
@@ -171,9 +172,9 @@ final class DropTargetView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         guard let rect = highlightRect else { return }
         let path = NSBezierPath(roundedRect: rect.insetBy(dx: 1, dy: 1), xRadius: 5, yRadius: 5)
-        NSColor.controlAccentColor.withAlphaComponent(0.12).setFill()
+        ThemeStore.shared.theme.nsAccent.withAlphaComponent(0.12).setFill()
         path.fill()
-        NSColor.controlAccentColor.setStroke()
+        ThemeStore.shared.theme.nsAccent.setStroke()
         path.lineWidth = 2
         path.stroke()
     }
@@ -200,6 +201,7 @@ struct FileDropOverlay: NSViewRepresentable {
 
 /// Étiquette qui suit le pointeur pendant le glisser, façon Windows.
 struct DragBadge: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var drag: DragState
 
     var body: some View {
@@ -209,7 +211,7 @@ struct DragBadge: View {
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(.white)
                     .frame(width: 16, height: 16)
-                    .background(Circle().fill(f.copy ? Color.green : Color.accentColor))
+                    .background(Circle().fill(f.copy ? Color.green : theme.accent))
                 Text(f.copy ? "Copier vers « \(f.targetName) »" : "Déplacer vers « \(f.targetName) »")
                     .font(.system(size: 11, weight: .medium))
                     .lineLimit(1)

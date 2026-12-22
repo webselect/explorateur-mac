@@ -154,33 +154,6 @@ enum FileOps {
         }
     }
 
-    /// Copie ou déplace des éléments dans `dir`. Retourne les éléments créés et les erreurs.
-    static func transfer(_ sources: [URL], to dir: URL, move: Bool) -> ([URL], [String]) {
-        var created: [URL] = []
-        var errors: [String] = []
-        let fm = FileManager.default
-        let destDir = dir.standardizedFileURL
-        for src in sources {
-            let s = src.standardizedFileURL
-            let srcParent = s.deletingLastPathComponent().standardizedFileURL
-            if move && srcParent.path == destDir.path { continue }
-            if destDir.path == s.path || destDir.path.hasPrefix(s.path + "/") {
-                errors.append(String(localized: "Impossible de placer « \(s.lastPathComponent) » dans lui-même."))
-                continue
-            }
-            let isDir = (try? s.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
-            let sameFolder = srcParent.path == destDir.path
-            let dest = uniqueDestination(for: s.lastPathComponent, in: destDir, isDirectory: isDir, copySuffix: !move && sameFolder)
-            do {
-                if move { try fm.moveItem(at: s, to: dest) } else { try fm.copyItem(at: s, to: dest) }
-                created.append(dest)
-            } catch {
-                errors.append(String(localized: "« \(s.lastPathComponent) » : \(error.localizedDescription)"))
-            }
-        }
-        return (created, errors)
-    }
-
     static func load(_ dir: URL, showHidden: Bool) -> ([FileItem], String?) {
         do {
             let urls = try FileManager.default.contentsOfDirectory(
@@ -575,14 +548,19 @@ final class ExplorerModel: ObservableObject {
         FileClipboard.shared.clearCut()
     }
 
+    /// Copie ou déplacement avec fenêtre d'avancement (si ça dure) et question en cas de conflit de nom.
     func transfer(_ sources: [URL], to dest: URL, move: Bool) {
+        let job = TransferJob(sources: sources, dest: dest, move: move)
+        let counters = job.counters
+        job.begin()
         Task { [weak self] in
-            let (created, errors) = await Task.detached(priority: .userInitiated) {
-                FileOps.transfer(sources, to: dest, move: move)
+            let result = await Task.detached(priority: .userInitiated) {
+                FileOps.transfer(sources, to: dest, move: move, counters: counters, ask: ConflictPrompt.askFromWorker)
             }.value
+            job.end()
             guard let self else { return }
-            self.reload(select: dest.standardizedFileURL == self.current ? Set(created) : nil)
-            if !errors.isEmpty { self.alertMessage = errors.joined(separator: "\n") }
+            self.reload(select: dest.standardizedFileURL == self.current ? Set(result.created) : nil)
+            if !result.errors.isEmpty { self.alertMessage = result.errors.joined(separator: "\n") }
         }
     }
 
@@ -1046,10 +1024,11 @@ enum Fmt {
 @MainActor
 enum IconCache {
     private static let cache = NSCache<NSString, NSImage>()
-    static func icon(for url: URL) -> NSImage {
-        let key = url.path as NSString
+    static func icon(for url: URL, theme: Theme) -> NSImage {
+        let key = "\(theme.rawValue):\(url.path)" as NSString
         if let i = cache.object(forKey: key) { return i }
-        let i = NSWorkspace.shared.icon(forFile: url.path)
+        let i = (theme == .system ? nil : ThemeIcon(url: url)?.image(outlined: theme == .aurora))
+            ?? NSWorkspace.shared.icon(forFile: url.path)
         cache.setObject(i, forKey: key)
         return i
     }

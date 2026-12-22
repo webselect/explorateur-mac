@@ -7,23 +7,13 @@ import UniformTypeIdentifiers
 
 struct ExplorerView: View {
     @ObservedObject var model: ExplorerModel
+    @ObservedObject private var themes = ThemeStore.shared
 
     var body: some View {
-        VStack(spacing: 0) {
-            AddressRow(model: model)
-            Divider()
-            CommandBar(model: model)
-            Divider()
-            HSplitView {
-                SidebarView(model: model)
-                    .frame(minWidth: 215, idealWidth: 230, maxWidth: 360)
-                ContentArea(model: model)
-                    .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
-                    .layoutPriority(1)
-            }
-            Divider()
-            StatusBar(model: model)
-        }
+        arrangement
+        .background(themes.theme.chrome ?? .clear)
+        .tint(themes.theme.tint)
+        .environment(\.theme, themes.theme)
         .sheet(item: $model.renaming) { item in
             RenameView(item: item) { newName in model.rename(item, to: newName) }
         }
@@ -41,9 +31,71 @@ struct ExplorerView: View {
     }
 }
 
+// MARK: - Disposition selon le thème
+
+private extension ExplorerView {
+    @ViewBuilder var arrangement: some View {
+        switch themes.theme.layout {
+        case .classic:
+            VStack(spacing: 0) {
+                AddressRow(model: model)
+                Divider()
+                CommandBar(model: model)
+                Divider()
+                HSplitView {
+                    sidebar
+                    content
+                }
+                Divider()
+                StatusBar(model: model)
+            }
+        case .mirrored:
+            VStack(spacing: 0) {
+                AddressRow(model: model)
+                Divider()
+                HSplitView {
+                    content
+                    sidebar
+                }
+                Divider()
+                CommandBar(model: model)
+                Divider()
+                StatusBar(model: model)
+            }
+        case .fullSidebar:
+            HSplitView {
+                sidebar
+                VStack(spacing: 0) {
+                    CommandBar(model: model)
+                    Divider()
+                    AddressRow(model: model)
+                    Divider()
+                    content
+                    Divider()
+                    StatusBar(model: model)
+                }
+                .frame(minWidth: 600, maxWidth: .infinity, maxHeight: .infinity)
+                .layoutPriority(1)
+            }
+        }
+    }
+
+    var sidebar: some View {
+        SidebarView(model: model)
+            .frame(minWidth: 215, idealWidth: 230, maxWidth: 360)
+    }
+
+    var content: some View {
+        ContentArea(model: model)
+            .frame(minWidth: 360, maxWidth: .infinity, maxHeight: .infinity)
+            .layoutPriority(1)
+    }
+}
+
 // MARK: - Bouton de barre d'outils avec survol
 
 struct BarButton: View {
+    @Environment(\.theme) private var theme
     let symbol: String
     var title: String? = nil
     let help: String
@@ -54,8 +106,8 @@ struct BarButton: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 5) {
-                Image(systemName: symbol)
-                    .font(.system(size: 13))
+                Image(systemName: theme.symbol(symbol))
+                    .font(.system(size: 13, weight: theme.symbolWeight))
                     .frame(width: 18)
                 if let title { Text(title).font(.system(size: 12)) }
             }
@@ -68,6 +120,7 @@ struct BarButton: View {
         .disabled(disabled)
         .opacity(disabled ? 0.35 : 1)
         .help(help)
+        .accessibilityLabel(help)
         .onHover { hover = $0 }
     }
 }
@@ -94,6 +147,7 @@ struct AddressRow: View {
 }
 
 struct AddressBar: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
     @State private var text = ""
     @FocusState private var focused: Bool
@@ -140,7 +194,7 @@ struct AddressBar: View {
                     .onChange(of: focused) { _, f in if !f { model.editingAddress = false } }
             } else {
                 HStack(spacing: 2) {
-                    Image(nsImage: IconCache.icon(for: model.current))
+                    Image(nsImage: IconCache.icon(for: model.current, theme: theme))
                         .resizable()
                         .frame(width: 16, height: 16)
                         .padding(.leading, 6)
@@ -158,8 +212,8 @@ struct AddressBar: View {
         }
         .frame(height: 28)
         .frame(maxWidth: .infinity)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.editingAddress ? Color.accentColor : Color.secondary.opacity(0.3)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(theme.field))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.editingAddress ? theme.accent : Color.secondary.opacity(0.3)))
         .help("Cliquez sur une zone vide pour taper un chemin (⌘L)")
     }
 }
@@ -183,6 +237,7 @@ struct CrumbButton: View {
 }
 
 struct SearchBox: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
     @FocusState private var focused: Bool
 
@@ -206,8 +261,8 @@ struct SearchBox: View {
         }
         .padding(.horizontal, 8)
         .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 6).fill(Color(nsColor: .textBackgroundColor)))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(focused ? Color.accentColor : Color.secondary.opacity(0.3)))
+        .background(RoundedRectangle(cornerRadius: 6).fill(theme.field))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(focused ? theme.accent : Color.secondary.opacity(0.3)))
         .onChange(of: model.searchFocusRequest) { _, _ in focused = true }
     }
 }
@@ -215,6 +270,7 @@ struct SearchBox: View {
 // MARK: - Barre de commandes (style Windows 11)
 
 struct CommandBar: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
     @ObservedObject private var clipboard = FileClipboard.shared
 
@@ -228,7 +284,7 @@ struct CommandBar: View {
                     Button { model.newFile(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
                 }
             } label: {
-                Label("Nouveau", systemImage: "plus.circle.fill")
+                Label("Nouveau", systemImage: theme.symbol("plus.circle.fill"))
             }
             .menuStyle(.borderlessButton)
             .fixedSize()
@@ -241,12 +297,13 @@ struct CommandBar: View {
             BarButton(symbol: "doc.on.clipboard", help: String(localized: "Coller (⌘V)"), disabled: !clipboard.hasFiles) { model.paste() }
             BarButton(symbol: "character.cursor.ibeam", help: String(localized: "Renommer (F2)"), disabled: sel.count != 1) { model.beginRename(sel) }
             ShareLink(items: sel) {
-                Image(systemName: "square.and.arrow.up").font(.system(size: 13)).frame(width: 18, height: 28).padding(.horizontal, 7)
+                Image(systemName: theme.symbol("square.and.arrow.up")).font(.system(size: 13, weight: theme.symbolWeight)).frame(width: 18, height: 28).padding(.horizontal, 7)
             }
             .buttonStyle(.plain)
             .disabled(sel.isEmpty)
             .opacity(sel.isEmpty ? 0.35 : 1)
             .help("Partager")
+            .accessibilityLabel("Partager")
             BarButton(symbol: "trash", help: String(localized: "Supprimer (⌦ ou ⌘⌫)"), disabled: sel.isEmpty) { model.trash(sel) }
 
             Divider().frame(height: 20).padding(.horizontal, 4)
@@ -277,6 +334,8 @@ struct CommandBar: View {
                 .pickerStyle(.inline)
                 Divider()
                 Toggle("Éléments masqués", isOn: $model.showHidden)
+                Divider()
+                ThemePicker()
             } label: {
                 Label("Afficher", systemImage: model.viewMode == .details ? "list.bullet" : "square.grid.2x2")
             }
@@ -310,6 +369,7 @@ struct CommandBar: View {
 // MARK: - Barre latérale
 
 struct SidebarView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
     @ObservedObject private var places = Places.shared
 
@@ -340,6 +400,8 @@ struct SidebarView: View {
             }
         }
         .listStyle(.sidebar)
+        .scrollContentBackground(theme.sidebar == nil ? .automatic : .hidden)
+        .background(theme.sidebar ?? .clear)
     }
 }
 
@@ -349,7 +411,35 @@ private extension View {
     }
 }
 
+/// Icône d'un emplacement : couleurs de macOS, trait fin (Aurore) ou pastille (Sable).
+struct PlaceIcon: View {
+    @Environment(\.theme) private var theme
+    let place: Place
+
+    var body: some View {
+        switch theme {
+        case .system:
+            Image(systemName: place.symbol)
+                .foregroundStyle(place.tint)
+                .frame(width: 18)
+        case .aurora:
+            Image(systemName: place.symbol.replacingOccurrences(of: ".fill", with: ""))
+                .fontWeight(.light)
+                .foregroundStyle(theme.accent)
+                .frame(width: 18)
+        case .sand:
+            let earthy = NSColor(place.tint).usingColorSpace(.sRGB)?.blended(withFraction: 0.5, of: Theme.ns(0x8A5A2B)) ?? .brown
+            Image(systemName: place.symbol)
+                .font(.system(size: 9, weight: .semibold))
+                .foregroundStyle(.white)
+                .frame(width: 18, height: 18)
+                .background(RoundedRectangle(cornerRadius: 5).fill(Color(nsColor: earthy)))
+        }
+    }
+}
+
 struct SidebarRow: View {
+    @Environment(\.theme) private var theme
     static let height: CGFloat = 26
     let place: Place
     @ObservedObject var model: ExplorerModel
@@ -361,9 +451,7 @@ struct SidebarRow: View {
     var body: some View {
         let selected = model.current == place.url
         HStack(spacing: 7) {
-            Image(systemName: place.symbol)
-                .foregroundStyle(place.tint)
-                .frame(width: 18)
+            PlaceIcon(place: place)
             Text(place.name)
                 .lineLimit(1)
                 .truncationMode(.tail)
@@ -373,7 +461,7 @@ struct SidebarRow: View {
         .frame(height: Self.height)
         .background(
             RoundedRectangle(cornerRadius: 6).fill(
-                dropTarget ? Color.accentColor.opacity(0.25)
+                dropTarget ? theme.accent.opacity(0.25)
                 : selected ? Color.primary.opacity(0.11)
                 : hover ? Color.primary.opacity(0.05) : .clear)
         )
@@ -478,6 +566,7 @@ struct EjectButton: View {
 // MARK: - Zone de contenu
 
 struct ContentArea: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
 
     var body: some View {
@@ -498,7 +587,7 @@ struct ContentArea: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .textBackgroundColor))
+        .background(theme.content)
         .coordinateSpace(name: "content")
         // Zone de dépôt (copier / déplacer) et étiquette qui suit le pointeur
         .overlay { FileDropOverlay(model: model) }
@@ -508,6 +597,7 @@ struct ContentArea: View {
 }
 
 struct DetailsView: View {
+    @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
 
     var body: some View {
@@ -537,6 +627,7 @@ struct DetailsView: View {
             }
         }
         .alternatingRowBackgrounds(.disabled)
+        .scrollContentBackground(theme.tint == nil ? .automatic : .hidden)
         .contextMenu(forSelectionType: URL.self) { targets in
             ItemMenu(model: model, targets: targets)
         } primaryAction: { targets in
@@ -546,13 +637,14 @@ struct DetailsView: View {
 }
 
 struct NameCell: View {
+    @Environment(\.theme) private var theme
     let item: FileItem
     var showPath = false
     @ObservedObject private var clipboard = FileClipboard.shared
 
     var body: some View {
         HStack(spacing: 6) {
-            Image(nsImage: IconCache.icon(for: item.url))
+            Image(nsImage: IconCache.icon(for: item.url, theme: theme))
                 .resizable()
                 .interpolation(.high)
                 .frame(width: 16, height: 16)
@@ -606,6 +698,7 @@ struct IconsView: View {
 }
 
 struct IconCell: View {
+    @Environment(\.theme) private var theme
     let item: FileItem
     let selected: Bool
     @State private var hover = false
@@ -623,9 +716,9 @@ struct IconCell: View {
         .frame(width: 108, height: 112, alignment: .top)
         .background(
             RoundedRectangle(cornerRadius: 6)
-                .fill(selected ? Color.accentColor.opacity(0.25) : (hover ? Color.primary.opacity(0.06) : .clear))
+                .fill(selected ? theme.accent.opacity(0.25) : (hover ? Color.primary.opacity(0.06) : .clear))
         )
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? Color.accentColor.opacity(0.6) : .clear))
+        .overlay(RoundedRectangle(cornerRadius: 6).stroke(selected ? theme.accent.opacity(0.6) : .clear))
         .contentShape(Rectangle())
         .onHover { hover = $0 }
         .help(item.name)
@@ -633,12 +726,13 @@ struct IconCell: View {
 }
 
 struct Thumbnail: View {
+    @Environment(\.theme) private var theme
     let url: URL
     let size: CGFloat
     @State private var image: NSImage?
 
     var body: some View {
-        Image(nsImage: image ?? IconCache.icon(for: url))
+        Image(nsImage: image ?? IconCache.icon(for: url, theme: theme))
             .resizable()
             .interpolation(.high)
             .aspectRatio(contentMode: .fit)
@@ -681,6 +775,8 @@ struct ItemMenu: View {
             Menu("Affichage") {
                 Button("Grandes icônes") { model.viewMode = .icons }
                 Button("Détails") { model.viewMode = .details }
+                Divider()
+                ThemePicker()
             }
             Menu("Trier par") {
                 ForEach(SortKey.allCases) { k in
@@ -836,6 +932,7 @@ struct StatusBar: View {
                 Text("Appuyez sur Entrée pour chercher aussi dans les sous-dossiers").foregroundStyle(.secondary)
             }
             Spacer()
+            UpdateBadge()
             ViewToggle(symbol: "list.bullet", active: model.viewMode == .details, help: "Détails") { model.viewMode = .details }
             ViewToggle(symbol: "square.grid.2x2", active: model.viewMode == .icons, help: "Grandes icônes") { model.viewMode = .icons }
         }
@@ -846,6 +943,7 @@ struct StatusBar: View {
 }
 
 struct ViewToggle: View {
+    @Environment(\.theme) private var theme
     let symbol: String
     let active: Bool
     let help: String
@@ -855,7 +953,7 @@ struct ViewToggle: View {
             Image(systemName: symbol)
                 .font(.system(size: 11))
                 .frame(width: 22, height: 18)
-                .background(RoundedRectangle(cornerRadius: 4).fill(active ? Color.accentColor.opacity(0.25) : .clear))
+                .background(RoundedRectangle(cornerRadius: 4).fill(active ? theme.accent.opacity(0.25) : .clear))
         }
         .buttonStyle(.plain)
         .help(help)
@@ -865,6 +963,7 @@ struct ViewToggle: View {
 // MARK: - Feuilles : renommer et propriétés
 
 struct RenameView: View {
+    @Environment(\.theme) private var theme
     let item: FileItem
     let onCommit: (String) -> Void
     @State private var name: String
@@ -880,7 +979,7 @@ struct RenameView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 8) {
-                Image(nsImage: IconCache.icon(for: item.url)).resizable().frame(width: 32, height: 32)
+                Image(nsImage: IconCache.icon(for: item.url, theme: theme)).resizable().frame(width: 32, height: 32)
                 Text("Renommer").font(.headline)
             }
             TextField("Nom", text: $name)
@@ -890,7 +989,7 @@ struct RenameView: View {
                 .frame(width: 360)
             HStack {
                 Spacer()
-                Button("Annuler", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(String(localized: "action.cancel", defaultValue: "Annuler"), role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Renommer", action: commit).keyboardShortcut(.defaultAction)
             }
         }
@@ -913,6 +1012,7 @@ struct RenameView: View {
 }
 
 struct PropertiesView: View {
+    @Environment(\.theme) private var theme
     let item: FileItem
     @Environment(\.dismiss) private var dismiss
     @State private var sizeText = String(localized: "Calcul en cours…")
@@ -922,7 +1022,7 @@ struct PropertiesView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 12) {
-                Image(nsImage: IconCache.icon(for: item.url)).resizable().frame(width: 48, height: 48)
+                Image(nsImage: IconCache.icon(for: item.url, theme: theme)).resizable().frame(width: 48, height: 48)
                 Text(item.name).font(.title3.bold()).textSelection(.enabled).lineLimit(2)
             }
             Divider()

@@ -18,6 +18,11 @@ App native écrite en Swift / SwiftUI, aucune dépendance.
 - Clic droit sur un élément : Ouvrir, Ouvrir avec…, Ouvrir dans une nouvelle fenêtre / un nouvel onglet, Couper/Copier/Coller, Compresser en ZIP, Copier le chemin, Renommer, Supprimer, Propriétés, Ouvrir dans le Terminal.
 - Couper/Copier/Coller compatibles avec le Finder.
 - Glisser-déposer entre fenêtres, sur un dossier, ou depuis/vers le Finder : même disque = **déplacer**, autre disque = **copier**. Tenir **⌥** force la copie, **⌘** force le déplacement (même en cours de glisser). Le curseur affiche ＋ pour une copie et une étiquette « Copier vers… / Déplacer vers… » suit la souris, comme sous Windows.
+- **Avancement des copies** : pourcentage, temps restant et bouton Annuler dès qu'une copie ou un déplacement dure un peu.
+- **Fichier déjà présent** : Remplacer, Renommer, Ignorer ou Annuler, avec « Faire de même » pour les suivants. Un élément remplacé va à la corbeille, il n'est jamais supprimé définitivement.
+- **Accès rapide modifiable** (épingler, retirer, réordonner) et section **Stockage en ligne**.
+- **Thèmes** (Affichage → Thème) : Automatique (macOS), **Aurore** (sombre, icônes au trait, volet à droite et commandes en bas) et **Sable** (clair, icônes papier, volet sur toute la hauteur).
+- **Mises à jour en un clic** : l'app consulte GitHub au lancement puis une fois par jour ; une pastille discrète apparaît en bas des fenêtres, sans fenêtre qui surgit.
 - Onglets (⌘T), éléments masqués (⇧⌘.), actualisation automatique quand le dossier change.
 - **20 langues** : français (langue d'origine), anglais, chinois simplifié, hindi, espagnol, arabe (interface inversée de droite à gauche), bengali, portugais (Brésil), russe, indonésien, ourdou, allemand, japonais, marathi, vietnamien, télougou, turc, tamoul, coréen et italien. L'app suit la langue du Mac ; on peut la forcer par app dans Réglages Système → Général → Langue et région → Applications.
 - Reste dans la barre des menus quand toutes les fenêtres sont fermées, pour que ⌘E fonctionne toujours. Démarre automatiquement à l'ouverture de session (désactivable).

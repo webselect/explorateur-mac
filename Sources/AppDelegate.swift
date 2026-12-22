@@ -33,6 +33,19 @@ final class ExplorerWindowController: NSWindowController, NSWindowDelegate {
                 win?.representedURL = url
             }
             .store(in: &cancellables)
+        // Barre de titre aux couleurs du thème (@Published émet avant le changement : on utilise la valeur reçue)
+        ThemeStore.shared.$theme
+            .sink { [weak win] theme in
+                win?.titlebarAppearsTransparent = theme.windowColor != nil
+                win?.backgroundColor = theme.windowColor ?? .windowBackgroundColor
+                win?.minSize.width = theme.minWidth
+                if let win, win.frame.width < theme.minWidth {
+                    var f = win.frame
+                    f.size.width = theme.minWidth
+                    win.setFrame(f, display: true)
+                }
+            }
+            .store(in: &cancellables)
     }
 
     required init?(coder: NSCoder) { fatalError("non utilisé") }
@@ -41,12 +54,7 @@ final class ExplorerWindowController: NSWindowController, NSWindowDelegate {
     /// pour que ⌘C / ⌘V / Entrée agissent sur les fichiers.
     func focusFileList() {
         guard let win = window, let root = win.contentView else { return }
-        func findTable(_ v: NSView) -> NSTableView? {
-            if let t = v as? NSTableView { return t }
-            for sub in v.subviews { if let t = findTable(sub) { return t } }
-            return nil
-        }
-        if let table = findTable(root) {
+        if let table = root.firstTableView() {
             win.makeFirstResponder(table)
         } else {
             win.makeFirstResponder(nil)
@@ -118,17 +126,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     private var cascadePoint = NSPoint.zero
     private var loginMenuItem: NSMenuItem?
     private var licenseStatusItem: NSMenuItem?
+    private var updateMenuItem: NSMenuItem?
 
     /// Tag des éléments de menu à touche simple (Entrée, ⌫, ⌦, ⌥←…) : désactivés pendant la saisie de texte
     private let plainKeyTag = 1
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
+        ThemeStore.shared.apply()
         NSApp.mainMenu = buildMainMenu()
         setupStatusItem()
         registerHotKey()
         LoginItem.configureOnLaunch()
         _ = Licensing.shared // démarre le compteur d'essai au premier lancement
+        Updater.shared.start()
         loginMenuItem?.state = LoginItem.isEnabled ? .on : .off
         if !CommandLine.arguments.contains("--background") {
             openWindow()
@@ -250,6 +261,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let lic = NSMenuItem(title: String(localized: "Licence…"), action: #selector(showLicense(_:)), keyEquivalent: "")
         lic.target = self
         menu.addItem(lic)
+        let update = NSMenuItem(title: "", action: #selector(installUpdate(_:)), keyEquivalent: "")
+        update.target = self
+        update.isHidden = true
+        menu.addItem(update)
+        updateMenuItem = update
         menu.addItem(.separator())
         let login = NSMenuItem(title: String(localized: "Ouvrir à l'ouverture de session"), action: #selector(toggleLogin(_:)), keyEquivalent: "")
         login.target = self
@@ -266,7 +282,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     func menuWillOpen(_ menu: NSMenu) {
         licenseStatusItem?.title = Licensing.shared.statusText
+        if let r = Updater.shared.available {
+            updateMenuItem?.title = String(localized: "Installer la mise à jour \(r.version)…")
+            updateMenuItem?.isHidden = false
+            updateMenuItem?.isEnabled = Updater.shared.phase == .idle
+        } else {
+            updateMenuItem?.isHidden = true
+        }
     }
+
+    @objc func installUpdate(_ sender: Any?) { Updater.shared.promptInstall() }
+    @objc func checkForUpdates(_ sender: Any?) { Task { await Updater.shared.check(manual: true) } }
 
     @objc func showLicense(_ sender: Any?) { Licensing.shared.showLicenseWindow() }
 
@@ -315,6 +341,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let appMenu = submenu("Explorateur")
         add(appMenu, "À propos d'Explorateur", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp)
         add(appMenu, "Licence…", #selector(showLicense(_:)))
+        add(appMenu, "Rechercher les mises à jour…", #selector(checkForUpdates(_:)))
         appMenu.addItem(.separator())
         let login = add(appMenu, "Ouvrir à l'ouverture de session", #selector(toggleLoginFromMenu(_:)))
         login.state = LoginItem.isEnabled ? .on : .off
@@ -362,6 +389,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(view, "Détails", #selector(viewDetails(_:)), "2")
         view.addItem(.separator())
         add(view, "Éléments masqués", #selector(toggleHidden(_:)), ".", [.command, .shift])
+        view.addItem(.separator())
+        let themeItem = add(view, "Thème", nil)
+        let themeMenu = NSMenu(title: themeItem.title)
+        for theme in Theme.allCases {
+            let item = NSMenuItem(title: theme.title, action: #selector(chooseTheme(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = theme.rawValue
+            themeMenu.addItem(item)
+        }
+        themeItem.submenu = themeMenu
         view.addItem(.separator())
         add(view, "Actualiser", #selector(refresh(_:)), "r")
         add(view, "Actualiser", #selector(refresh(_:)), fn(NSF5FunctionKey), [], hidden: true)
@@ -421,9 +458,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return m != nil && FileClipboard.shared.hasFiles
         }
         if action == #selector(selectAllAction(_:)) { return editing || m != nil }
-        if action == #selector(showLicense(_:)) { return true }
+        if action == #selector(showLicense(_:)) || action == #selector(checkForUpdates(_:)) { return true }
         if action == #selector(newWindow(_:)) || action == #selector(closeAll(_:)) || action == #selector(toggleLoginFromMenu(_:)) {
             if action == #selector(toggleLoginFromMenu(_:)) { item.state = LoginItem.isEnabled ? .on : .off }
+            return true
+        }
+        if action == #selector(chooseTheme(_:)) {
+            item.state = item.representedObject as? String == ThemeStore.shared.theme.rawValue ? .on : .off
             return true
         }
         guard let m else { return false }
@@ -506,6 +547,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     @objc func viewIcons(_ sender: Any?) { activeModel?.viewMode = .icons }
     @objc func viewDetails(_ sender: Any?) { activeModel?.viewMode = .details }
+    @objc func chooseTheme(_ sender: NSMenuItem) {
+        if let raw = sender.representedObject as? String, let theme = Theme(rawValue: raw) { ThemeStore.shared.theme = theme }
+    }
     @objc func toggleHidden(_ sender: Any?) { activeModel?.showHidden.toggle() }
     @objc func refresh(_ sender: Any?) { activeModel?.reload() }
     @objc func focusSearch(_ sender: Any?) { activeModel?.searchFocusRequest += 1 }
