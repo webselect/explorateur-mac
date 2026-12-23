@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "corail",
+  "name": "Corail",
+  "author": "Explorateur",
+  "appearance": "dark",
+  "colors": {
+    "chrome": "#33202A",
+    "sidebar": "#291921",
+    "content": "#1F1319",
+    "field": "#180E13",
+    "accent": "#FF8A73"
+  },
+  "layout": "classic",
+  "icons": {
+    "style": "outline",
+    "folder": "#FF9C85",
+    "folder2": "#C75B8E"
+  },
+  "symbolWeight": "regular",
+  "symbols": {
+    "back": "chevron.backward",
+    "forward": "chevron.forward",
+    "up": "chevron.up"
+  }
+}

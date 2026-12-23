@@ -44,7 +44,8 @@ if [ ! -f build/AppIcon.icns ]; then
 fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-codesign --force --sign - "$APP" >/dev/null 2>&1
+# « runtime » : empêche un autre programme d'injecter du code dans l'app et de profiter de ses autorisations
+codesign --force --options runtime --sign - "$APP" >/dev/null 2>&1
 echo "✓ $APP"
 
 if [ "${1:-}" = "--release" ]; then
@@ -57,6 +58,8 @@ if [ "${1:-}" = "--release" ]; then
   hdiutil create -volname "Explorateur" -srcfolder "$STAGE" -ov -format UDZO "$DMG" >/dev/null
   rm -rf "$STAGE"
   echo "✓ $DMG"
+  # Signature exigée par la mise à jour automatique : à publier avec le .dmg
+  swift tools/sign-update.swift sign "$DMG" "$(plutil -extract CFBundleShortVersionString raw Info.plist)"
 fi
 
 if [ "${1:-}" = "--install" ]; then

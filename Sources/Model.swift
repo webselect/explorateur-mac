@@ -25,12 +25,34 @@ struct FileItem: Identifiable, Hashable {
 
     static let resourceKeys: [URLResourceKey] = [
         .isDirectoryKey, .isPackageKey, .fileSizeKey,
-        .contentModificationDateKey, .creationDateKey, .localizedTypeDescriptionKey,
+        .contentModificationDateKey, .creationDateKey,
         .isAliasFileKey, .isSymbolicLinkKey,
     ]
+    private static let keySet = Set(resourceKeys)
+    private static let folderKind = String(localized: "Dossier de fichiers")
+    private static let fileKind = String(localized: "Fichier")
 
-    init?(url: URL) {
-        guard let v = try? url.resourceValues(forKeys: Set(FileItem.resourceKeys)) else { return nil }
+    /// Description du type par extension : la demander à macOS pour chaque fichier est lent.
+    private final class KindCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var kinds: [String: String] = [:]
+        func kind(_ ext: String, _ load: () -> String) -> String {
+            lock.lock(); defer { lock.unlock() }
+            if let k = kinds[ext] { return k }
+            let k = load()
+            kinds[ext] = k
+            return k
+        }
+    }
+    private static let kindCache = KindCache()
+
+    private static func describe(_ url: URL) -> String {
+        (try? url.resourceValues(forKeys: [.localizedTypeDescriptionKey]))?.localizedTypeDescription ?? fileKind
+    }
+
+    /// `listed` : la même URL telle que macOS l'a énumérée, avec ses attributs déjà lus.
+    init?(url: URL, listed: URL? = nil) {
+        guard let v = try? (listed ?? url).resourceValues(forKeys: Self.keySet) else { return nil }
         self.url = url
         name = url.lastPathComponent
         var isDir = v.isDirectory ?? false
@@ -48,9 +70,11 @@ struct FileItem: Identifiable, Hashable {
         modified = v.contentModificationDate ?? .distantPast
         created = v.creationDate
         if isFolder && target == nil {
-            kind = String(localized: "Dossier de fichiers")
+            kind = Self.folderKind
+        } else if isDir || url.pathExtension.isEmpty || v.isAliasFile == true || v.isSymbolicLink == true {
+            kind = Self.describe(url)   // le type ne dépend pas seulement de l'extension
         } else {
-            kind = v.localizedTypeDescription ?? String(localized: "Fichier")
+            kind = Self.kindCache.kind(url.pathExtension.lowercased()) { Self.describe(url) }
         }
     }
 
@@ -161,7 +185,7 @@ enum FileOps {
                 options: showHidden ? [] : [.skipsHiddenFiles])
             // URL rebâties depuis le dossier affiché : même forme que celles qu'on crée
             // (pas de « / » final, pas de /private devant /tmp), pour retrouver un élément créé ou collé
-            return (urls.compactMap { FileItem(url: dir.appendingPathComponent($0.lastPathComponent, isDirectory: false)) }, nil)
+            return (urls.compactMap { FileItem(url: dir.appendingPathComponent($0.lastPathComponent, isDirectory: false), listed: $0) }, nil)
         } catch {
             let ns = error as NSError
             if ns.domain == NSCocoaErrorDomain && ns.code == NSFileReadNoPermissionError {
@@ -174,7 +198,7 @@ enum FileOps {
     static func search(_ root: URL, query: String, showHidden: Bool, flag: CancelFlag) -> [FileItem] {
         var options: FileManager.DirectoryEnumerationOptions = [.skipsPackageDescendants]
         if !showHidden { options.insert(.skipsHiddenFiles) }
-        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: FileItem.resourceKeys, options: options, errorHandler: { _, _ in true }) else { return [] }
+        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: [], options: options, errorHandler: { _, _ in true }) else { return [] }
         var results: [FileItem] = []
         while let u = e.nextObject() as? URL {
             if flag.cancelled { return [] }
@@ -343,12 +367,14 @@ final class ExplorerModel: ObservableObject {
                 FileOps.load(dir, showHidden: hidden)
             }.value
             guard let self, gen == self.loadGeneration else { return }
-            self.items = loaded
-            self.loadError = error
+            // Rien de changé (ex. fichier temporaire créé puis retiré) : on évite de tout redessiner
+            let changed = loaded != self.items
+            if changed { self.items = loaded }
+            if error != self.loadError { self.loadError = error }
             let valid = Set(loaded.map(\.url))
             if let select { self.selection = select.intersection(valid) }
-            else if !self.isSearchMode { self.selection = self.selection.intersection(valid) }
-            self.updateDisplayed()
+            else if !self.isSearchMode, !self.selection.isSubset(of: valid) { self.selection.formIntersection(valid) }
+            if changed { self.updateDisplayed() }
             completion?()
         }
     }
@@ -459,8 +485,8 @@ final class ExplorerModel: ObservableObject {
 
     // MARK: Sélection
 
-    var selectedURLs: [URL] { displayed.map(\.url).filter { selection.contains($0) } }
-    var selectedItems: [FileItem] { displayed.filter { selection.contains($0.url) } }
+    var selectedURLs: [URL] { selection.isEmpty ? [] : displayed.lazy.map(\.url).filter { self.selection.contains($0) } }
+    var selectedItems: [FileItem] { selection.isEmpty ? [] : displayed.filter { selection.contains($0.url) } }
 
     func items(for urls: Set<URL>) -> [FileItem] { displayed.filter { urls.contains($0.url) } }
 
@@ -652,7 +678,10 @@ final class ExplorerModel: ObservableObject {
                 // Changement de casse seulement : passer par un nom temporaire
                 let tmp = item.url.deletingLastPathComponent().appendingPathComponent(".renommage-\(UUID().uuidString)")
                 try fm.moveItem(at: item.url, to: tmp)
-                try fm.moveItem(at: tmp, to: dest)
+                do { try fm.moveItem(at: tmp, to: dest) } catch {
+                    try? fm.moveItem(at: tmp, to: item.url)   // ne pas laisser l'élément sous un nom caché
+                    throw error
+                }
             } else {
                 if fm.fileExists(atPath: dest.path) {
                     alertMessage = String(localized: "Il existe déjà un élément nommé « \(name) » à cet emplacement.")
@@ -681,7 +710,10 @@ final class ExplorerModel: ObservableObject {
         let base = urls.count == 1 ? urls[0].deletingPathExtension().lastPathComponent : String(localized: "Archive")
         let dir = current
         let dest = FileOps.uniqueDestination(for: base + ".zip", in: dir, isDirectory: false, copySuffix: false)
-        let names = urls.map(\.lastPathComponent)
+        // « ./ » devant chaque nom : un fichier nommé « -TT… » serait sinon pris pour une option de zip,
+        // ce qui permettrait à un fichier piégé de lancer une commande. Les résultats de recherche gardent leur sous-dossier.
+        let root = dir.path == "/" ? "/" : dir.path + "/"
+        let names = urls.map { "./" + ($0.path.hasPrefix(root) ? String($0.path.dropFirst(root.count)) : $0.lastPathComponent) }
         Task { [weak self] in
             let ok = await Task.detached(priority: .userInitiated) { () -> Bool in
                 let p = Process()
@@ -1023,12 +1055,26 @@ enum Fmt {
 
 @MainActor
 enum IconCache {
-    private static let cache = NSCache<NSString, NSImage>()
+    private static let cache: NSCache<NSString, NSImage> = {
+        let c = NSCache<NSString, NSImage>()
+        c.countLimit = 5000
+        return c
+    }()
+    private struct ThemeKey: Hashable { let icon: ThemeIcon; let icons: Theme.Icons }
+    private static var drawn: [ThemeKey: NSImage] = [:]
     static func icon(for url: URL, theme: Theme) -> NSImage {
-        let key = "\(theme.rawValue):\(url.path)" as NSString
+        let key = "\(theme.icons.hashValue):\(url.path)" as NSString
         if let i = cache.object(forKey: key) { return i }
-        let i = (theme == .system ? nil : ThemeIcon(url: url)?.image(outlined: theme == .aurora))
-            ?? NSWorkspace.shared.icon(forFile: url.path)
+        let i = theme.icons.flatMap { icons in
+            ThemeIcon(url: url).map { icon in
+                // Une seule image par sorte d'icône, partagée par tous les fichiers
+                let k = ThemeKey(icon: icon, icons: icons)
+                if let shared = drawn[k] { return shared }
+                let image = icon.image(icons)
+                drawn[k] = image
+                return image
+            }
+        } ?? NSWorkspace.shared.icon(forFile: url.path)
         cache.setObject(i, forKey: key)
         return i
     }

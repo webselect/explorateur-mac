@@ -128,14 +128,15 @@ struct BarButton: View {
 // MARK: - Ligne d'adresse (navigation + chemin + recherche)
 
 struct AddressRow: View {
+    @ObservedObject private var keys = ShortcutStore.shared
     @ObservedObject var model: ExplorerModel
 
     var body: some View {
         HStack(spacing: 4) {
-            BarButton(symbol: "arrow.backward", help: String(localized: "Précédent (⌘[ ou ⌥←)"), disabled: !model.canGoBack) { model.goBack() }
-            BarButton(symbol: "arrow.forward", help: String(localized: "Suivant (⌘] ou ⌥→)"), disabled: !model.canGoForward) { model.goForward() }
-            BarButton(symbol: "arrow.up", help: String(localized: "Dossier parent (⌥↑)"), disabled: !model.canGoUp) { model.goUp() }
-            BarButton(symbol: "arrow.clockwise", help: String(localized: "Actualiser (⌘R)")) { model.reload() }
+            BarButton(symbol: "arrow.backward", help: keys.hint(String(localized: "Précédent"), #selector(AppDelegate.goBack(_:))), disabled: !model.canGoBack) { model.goBack() }
+            BarButton(symbol: "arrow.forward", help: keys.hint(String(localized: "Suivant"), #selector(AppDelegate.goForward(_:))), disabled: !model.canGoForward) { model.goForward() }
+            BarButton(symbol: "arrow.up", help: keys.hint(String(localized: "Dossier parent"), #selector(AppDelegate.goUp(_:))), disabled: !model.canGoUp) { model.goUp() }
+            BarButton(symbol: "arrow.clockwise", help: keys.hint(String(localized: "Actualiser"), #selector(AppDelegate.refresh(_:)))) { model.reload() }
             AddressBar(model: model)
                 .padding(.leading, 4)
             SearchBox(model: model)
@@ -147,6 +148,7 @@ struct AddressRow: View {
 }
 
 struct AddressBar: View {
+    @ObservedObject private var keys = ShortcutStore.shared
     @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
     @State private var text = ""
@@ -214,7 +216,7 @@ struct AddressBar: View {
         .frame(maxWidth: .infinity)
         .background(RoundedRectangle(cornerRadius: 6).fill(theme.field))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(model.editingAddress ? theme.accent : Color.secondary.opacity(0.3)))
-        .help("Cliquez sur une zone vide pour taper un chemin (⌘L)")
+        .help(keys.hint(String(localized: "Cliquez sur une zone vide pour taper un chemin"), #selector(AppDelegate.editAddress(_:))))
     }
 }
 
@@ -273,6 +275,7 @@ struct CommandBar: View {
     @Environment(\.theme) private var theme
     @ObservedObject var model: ExplorerModel
     @ObservedObject private var clipboard = FileClipboard.shared
+    @ObservedObject private var keys = ShortcutStore.shared
 
     var body: some View {
         let sel = model.selectedURLs
@@ -292,10 +295,10 @@ struct CommandBar: View {
 
             Divider().frame(height: 20).padding(.horizontal, 4)
 
-            BarButton(symbol: "scissors", help: String(localized: "Couper (⌘X)"), disabled: sel.isEmpty) { model.copy(sel, cut: true) }
-            BarButton(symbol: "doc.on.doc", help: String(localized: "Copier (⌘C)"), disabled: sel.isEmpty) { model.copy(sel, cut: false) }
-            BarButton(symbol: "doc.on.clipboard", help: String(localized: "Coller (⌘V)"), disabled: !clipboard.hasFiles) { model.paste() }
-            BarButton(symbol: "character.cursor.ibeam", help: String(localized: "Renommer (F2)"), disabled: sel.count != 1) { model.beginRename(sel) }
+            BarButton(symbol: "scissors", help: keys.hint(String(localized: "Couper"), #selector(AppDelegate.cutAction(_:))), disabled: sel.isEmpty) { model.copy(sel, cut: true) }
+            BarButton(symbol: "doc.on.doc", help: keys.hint(String(localized: "Copier"), #selector(AppDelegate.copyAction(_:))), disabled: sel.isEmpty) { model.copy(sel, cut: false) }
+            BarButton(symbol: "doc.on.clipboard", help: keys.hint(String(localized: "Coller"), #selector(AppDelegate.pasteAction(_:))), disabled: !clipboard.hasFiles) { model.paste() }
+            BarButton(symbol: "character.cursor.ibeam", help: keys.hint(String(localized: "Renommer"), #selector(AppDelegate.rename(_:))), disabled: sel.count != 1) { model.beginRename(sel) }
             ShareLink(items: sel) {
                 Image(systemName: theme.symbol("square.and.arrow.up")).font(.system(size: 13, weight: theme.symbolWeight)).frame(width: 18, height: 28).padding(.horizontal, 7)
             }
@@ -304,7 +307,7 @@ struct CommandBar: View {
             .opacity(sel.isEmpty ? 0.35 : 1)
             .help("Partager")
             .accessibilityLabel("Partager")
-            BarButton(symbol: "trash", help: String(localized: "Supprimer (⌦ ou ⌘⌫)"), disabled: sel.isEmpty) { model.trash(sel) }
+            BarButton(symbol: "trash", help: keys.hint(String(localized: "Supprimer"), #selector(AppDelegate.trash(_:))), disabled: sel.isEmpty) { model.trash(sel) }
 
             Divider().frame(height: 20).padding(.horizontal, 4)
 
@@ -411,24 +414,24 @@ private extension View {
     }
 }
 
-/// Icône d'un emplacement : couleurs de macOS, trait fin (Aurore) ou pastille (Sable).
+/// Icône d'un emplacement : couleurs de macOS, trait fin ou pastille selon le thème.
 struct PlaceIcon: View {
     @Environment(\.theme) private var theme
     let place: Place
 
     var body: some View {
-        switch theme {
-        case .system:
+        switch theme.icons?.style {
+        case nil:
             Image(systemName: place.symbol)
                 .foregroundStyle(place.tint)
                 .frame(width: 18)
-        case .aurora:
+        case .outline:
             Image(systemName: place.symbol.replacingOccurrences(of: ".fill", with: ""))
                 .fontWeight(.light)
                 .foregroundStyle(theme.accent)
                 .frame(width: 18)
-        case .sand:
-            let earthy = NSColor(place.tint).usingColorSpace(.sRGB)?.blended(withFraction: 0.5, of: Theme.ns(0x8A5A2B)) ?? .brown
+        case .paper:
+            let earthy = NSColor(place.tint).usingColorSpace(.sRGB)?.blended(withFraction: 0.5, of: ThemeIcon.shade(theme.icons)) ?? .brown
             Image(systemName: place.symbol)
                 .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(.white)

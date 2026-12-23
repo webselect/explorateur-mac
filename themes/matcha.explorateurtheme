@@ -1,0 +1,28 @@
+{
+  "format": 1,
+  "id": "matcha",
+  "name": "Matcha",
+  "author": "Explorateur",
+  "appearance": "light",
+  "colors": {
+    "chrome": "#E4EBD8",
+    "sidebar": "#D8E2C8",
+    "content": "#FAFCF5",
+    "field": "#FFFFFF",
+    "accent": "#4F7A34"
+  },
+  "layout": "fullSidebar",
+  "icons": {
+    "style": "paper",
+    "folder": "#A9C47F",
+    "folder2": "#7FA353"
+  },
+  "symbolWeight": "semibold",
+  "symbols": {
+    "back": "arrowshape.backward.fill",
+    "forward": "arrowshape.forward.fill",
+    "up": "arrowshape.up.fill",
+    "copy": "doc.on.doc.fill",
+    "delete": "trash.fill"
+  }
+}

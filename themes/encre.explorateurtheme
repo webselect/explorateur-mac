@@ -1,0 +1,26 @@
+{
+  "format": 1,
+  "id": "encre",
+  "name": "Encre",
+  "author": "Explorateur",
+  "appearance": "dark",
+  "colors": {
+    "chrome": "#1E1E22",
+    "sidebar": "#18181B",
+    "content": "#121214",
+    "field": "#0C0C0E",
+    "accent": "#E8B84A"
+  },
+  "layout": "mirrored",
+  "icons": {
+    "style": "outline",
+    "folder": "#F0C765",
+    "folder2": "#8C8C99"
+  },
+  "symbolWeight": "light",
+  "symbols": {
+    "back": "chevron.backward",
+    "forward": "chevron.forward",
+    "up": "chevron.up"
+  }
+}

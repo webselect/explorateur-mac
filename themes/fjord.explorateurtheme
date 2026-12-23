@@ -1,0 +1,27 @@
+{
+  "format": 1,
+  "id": "fjord",
+  "name": "Fjord",
+  "author": "Explorateur",
+  "appearance": "light",
+  "colors": {
+    "chrome": "#DDE7EE",
+    "sidebar": "#CFDCE6",
+    "content": "#F7FAFC",
+    "field": "#FFFFFF",
+    "accent": "#1F6F9F"
+  },
+  "layout": "classic",
+  "icons": {
+    "style": "paper",
+    "folder": "#7FB2D1",
+    "folder2": "#4F8DB3"
+  },
+  "symbolWeight": "regular",
+  "symbols": {
+    "back": "arrow.backward.circle",
+    "forward": "arrow.forward.circle",
+    "up": "arrow.up.circle",
+    "refresh": "arrow.clockwise.circle"
+  }
+}

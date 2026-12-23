@@ -77,15 +77,23 @@ enum ThemeIcon: Hashable {
 
     // MARK: Dessin (grille de 64 points, redessiné à chaque taille)
 
-    func image(outlined: Bool) -> NSImage {
+    func image(_ icons: Theme.Icons) -> NSImage {
         NSImage(size: NSSize(width: 64, height: 64), flipped: false) { _ in
-            switch self {
-            case .folder(let glyph): outlined ? Self.neonFolder(glyph) : Self.paperFolder(glyph)
-            case .document(let kind): outlined ? Self.neonDocument(kind) : Self.paperDocument(kind)
+            switch (self, icons.style) {
+            case (.folder(let glyph), .outline): Self.outlineFolder(glyph, icons)
+            case (.folder(let glyph), .paper): Self.paperFolder(glyph, icons)
+            case (.document(let kind), .outline): Self.outlineDocument(kind)
+            case (.document(let kind), .paper): Self.paperDocument(kind, icons)
             }
             return true
         }
     }
+
+    private static func darker(_ hex: UInt32, _ amount: CGFloat) -> NSColor {
+        Theme.ns(hex).blended(withFraction: amount, of: .black) ?? Theme.ns(hex)
+    }
+    /// Ton foncé du dossier, mêlé aux couleurs des documents et du volet pour les accorder au thème
+    static func shade(_ icons: Theme.Icons?) -> NSColor { darker(icons?.folder2 ?? 0x8A8F99, 0.32) }
 
     private static func symbol(_ name: String?, in rect: NSRect, color: NSColor) {
         guard let name, let base = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -123,8 +131,8 @@ enum ThemeIcon: Hashable {
         return p
     }
 
-    private static func neonFolder(_ glyph: String?) {
-        let top = Theme.ns(0x4BE3CF), bottom = Theme.ns(0x7C6CF2)
+    private static func outlineFolder(_ glyph: String?, _ icons: Theme.Icons) {
+        let top = Theme.ns(icons.folder), bottom = Theme.ns(icons.folder2)
         let p = folderPath(NSRect(x: 6, y: 11, width: 52, height: 42), tab: 8, radius: 6)
         NSGradient(starting: bottom.withAlphaComponent(0.30), ending: top.withAlphaComponent(0.22))?.draw(in: p, angle: 90)
         top.setStroke()
@@ -133,7 +141,7 @@ enum ThemeIcon: Hashable {
         symbol(glyph, in: NSRect(x: 21, y: 16, width: 22, height: 22), color: top)
     }
 
-    private static func neonDocument(_ kind: DocKind) {
+    private static func outlineDocument(_ kind: DocKind) {
         let c = Theme.ns(kind.hue).blended(withFraction: 0.35, of: .white) ?? .white
         let p = pagePath(NSRect(x: 13, y: 6, width: 38, height: 52), fold: 12, radius: 5)
         c.withAlphaComponent(0.16).setFill()
@@ -144,18 +152,18 @@ enum ThemeIcon: Hashable {
         symbol(kind.symbol, in: NSRect(x: 21, y: 15, width: 22, height: 22), color: c)
     }
 
-    private static func paperFolder(_ glyph: String?) {
-        Theme.ns(0xA8662F).setFill()
+    private static func paperFolder(_ glyph: String?, _ icons: Theme.Icons) {
+        darker(icons.folder2, 0.18).setFill()
         folderPath(NSRect(x: 4, y: 9, width: 56, height: 47), tab: 9, radius: 5).fill()
         Theme.ns(0xFFF8EA).setFill()
         NSBezierPath(roundedRect: NSRect(x: 9, y: 20, width: 46, height: 25), xRadius: 2, yRadius: 2).fill()
         let front = NSBezierPath(roundedRect: NSRect(x: 4, y: 9, width: 56, height: 31), xRadius: 5, yRadius: 5)
-        NSGradient(starting: Theme.ns(0xC98443), ending: Theme.ns(0xE3A662))?.draw(in: front, angle: 90)
-        symbol(glyph, in: NSRect(x: 21, y: 13, width: 22, height: 22), color: Theme.ns(0x7A4319))
+        NSGradient(starting: Theme.ns(icons.folder2), ending: Theme.ns(icons.folder))?.draw(in: front, angle: 90)
+        symbol(glyph, in: NSRect(x: 21, y: 13, width: 22, height: 22), color: darker(icons.folder2, 0.42))
     }
 
-    private static func paperDocument(_ kind: DocKind) {
-        let c = Theme.ns(kind.hue).blended(withFraction: 0.35, of: Theme.ns(0x8A5A2B)) ?? .brown
+    private static func paperDocument(_ kind: DocKind, _ icons: Theme.Icons) {
+        let c = Theme.ns(kind.hue).blended(withFraction: 0.35, of: shade(icons)) ?? .brown
         let p = pagePath(NSRect(x: 12, y: 5, width: 40, height: 54), fold: 12, radius: 4)
         Theme.ns(0xFFFDF7).setFill()
         p.fill()
@@ -165,7 +173,7 @@ enum ThemeIcon: Hashable {
         c.setFill()
         NSRect(x: 12, y: 5, width: 40, height: 14).fill()
         NSGraphicsContext.restoreGraphicsState()
-        Theme.ns(0xB79B77).setStroke()
+        (Theme.ns(icons.folder2).blended(withFraction: 0.35, of: .lightGray) ?? .gray).setStroke()
         p.lineWidth = 2
         p.stroke()
         symbol(kind.symbol, in: NSRect(x: 21, y: 24, width: 22, height: 22), color: c)

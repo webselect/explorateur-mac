@@ -32,8 +32,8 @@
 	<key>CFBundleDisplayName</key><string>Explorateur</string>
 	<key>CFBundleIconFile</key><string>AppIcon</string>
 	<key>CFBundlePackageType</key><string>APPL</string>
-	<key>CFBundleShortVersionString</key><string>1.3</string>
-	<key>CFBundleVersion</key><string>4</string>
+	<key>CFBundleShortVersionString</key><string>1.4</string>
+	<key>CFBundleVersion</key><string>5</string>
 	<key>LSMinimumSystemVersion</key><string>14.0</string>
 	<key>LSUIElement</key><true/>
 	<key>ExplorateurSiteURL</key><string>https://explorateur.andreparent.com</string>
@@ -42,6 +42,25 @@
 		<dict>
 			<key>CFBundleURLName</key><string>io.github.webselect.explorateur</string>
 			<key>CFBundleURLSchemes</key><array><string>explorateur</string></array>
+		</dict>
+	</array>
+	<key>UTExportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>io.github.webselect.explorateur.theme</string>
+			<key>UTTypeDescription</key><string>Thème Explorateur</string>
+			<key>UTTypeConformsTo</key><array><string>public.json</string></array>
+			<key>UTTypeTagSpecification</key>
+			<dict><key>public.filename-extension</key><array><string>explorateurtheme</string></array></dict>
+		</dict>
+	</array>
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Thème Explorateur</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Owner</string>
+			<key>LSItemContentTypes</key><array><string>io.github.webselect.explorateur.theme</string></array>
 		</dict>
 	</array>
 	<key>NSAppTransportSecurity</key>

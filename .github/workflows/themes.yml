@@ -1,0 +1,17 @@
+name: Thèmes
+on:
+  pull_request:
+    paths: ["themes/**"]
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Le vérificateur vient de main ; seuls les fichiers de thèmes viennent de la proposition
+      - uses: actions/checkout@v4
+        with: { ref: main, persist-credentials: false }
+      - uses: actions/checkout@v4
+        with: { path: pr, persist-credentials: false }
+      - run: rm -rf themes && cp -R pr/themes themes && node tools/check-themes.mjs

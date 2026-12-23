@@ -13,7 +13,8 @@ final class Updater: ObservableObject {
         let version: String
         let notes: String
         let dmg: URL
-        let sha256: String?
+        let sha256: String
+        let signature: URL
         let page: URL
     }
 
@@ -58,7 +59,11 @@ final class Updater: ObservableObject {
               (resp as? HTTPURLResponse)?.statusCode == 200,
               let gh = try? JSONDecoder().decode(GitHubRelease.self, from: data),
               !gh.draft, !gh.prerelease,
-              let asset = gh.assets.first(where: { $0.name.hasSuffix(".dmg") }) else {
+              let asset = gh.assets.first(where: { $0.name == "Explorateur.dmg" }),
+              let signature = gh.assets.first(where: { $0.name == "Explorateur.dmg.sig" }),
+              let digest = asset.digest, digest.hasPrefix("sha256:"),
+              [asset.browser_download_url, signature.browser_download_url, gh.html_url]
+                  .allSatisfy({ $0.scheme == "https" && $0.host == "github.com" }) else {
             if manual { info(String(localized: "Impossible de vérifier les mises à jour. Vérifiez votre connexion Internet.")) }
             return
         }
@@ -68,8 +73,8 @@ final class Updater: ObservableObject {
             if manual { info(String(localized: "Vous avez la dernière version d'Explorateur (\(Self.currentVersion)).")) }
             return
         }
-        let sha = asset.digest.flatMap { $0.hasPrefix("sha256:") ? String($0.dropFirst(7)) : nil }
-        let release = Release(version: version, notes: gh.body ?? "", dmg: asset.browser_download_url, sha256: sha, page: gh.html_url)
+        let release = Release(version: version, notes: gh.body ?? "", dmg: asset.browser_download_url, sha256: String(digest.dropFirst(7)),
+                              signature: signature.browser_download_url, page: gh.html_url)
         if manual {
             available = release
             promptInstall()
@@ -138,6 +143,12 @@ final class Updater: ObservableObject {
         phase = .downloading
         Task {
             do {
+                // La signature est vérifiée avant même de télécharger l'image disque
+                let (sig, sigResp) = try await URLSession.shared.data(from: r.signature)
+                guard (sigResp as? HTTPURLResponse)?.statusCode == 200, sig.count < 1024,
+                      Self.isSigned(version: r.version, sha256: r.sha256, signature: String(decoding: sig, as: UTF8.self)) else {
+                    throw UpdateError(errorDescription: String(localized: "La signature de la mise à jour n'est pas valide. Rien n'a été installé."))
+                }
                 let (tmp, resp) = try await URLSession.shared.download(from: r.dmg)
                 guard (resp as? HTTPURLResponse)?.statusCode == 200 else { throw URLError(.badServerResponse) }
                 let dmg = FileManager.default.temporaryDirectory.appendingPathComponent("Explorateur-\(r.version)-\(UUID().uuidString.prefix(8)).dmg")
@@ -166,14 +177,23 @@ final class Updater: ObservableObject {
         let errorDescription: String?
     }
 
+    /// Clé publique Ed25519 des mises à jour (la clé privée reste chez l'éditeur : tools/sign-update.swift).
+    /// Même quelqu'un qui prendrait le contrôle des versions publiées sur GitHub ne pourrait pas faire installer la sienne.
+    nonisolated private static let publicKeyBase64 = "BWSJH+0Vsrrd5+cq3fQVYdk5MA+AxUyTlkCvsmO376o="
+
+    /// Signature de « explorateur-maj:<version>:<sha256> », en base64.
+    nonisolated static func isSigned(version: String, sha256: String, signature: String) -> Bool {
+        guard let raw = Data(base64Encoded: publicKeyBase64), let key = try? Curve25519.Signing.PublicKey(rawRepresentation: raw),
+              let sig = Data(base64Encoded: signature.trimmingCharacters(in: .whitespacesAndNewlines)) else { return false }
+        return key.isValidSignature(sig, for: Data("explorateur-maj:\(version):\(sha256.lowercased())".utf8))
+    }
+
     /// Vérifie l'image disque, puis remplace l'app en place par sa nouvelle version.
-    nonisolated private static func replaceApp(with dmg: URL, expected version: String, sha256: String?) throws -> URL {
+    nonisolated private static func replaceApp(with dmg: URL, expected version: String, sha256: String) throws -> URL {
         let fm = FileManager.default
-        if let sha256 {
-            let digest = SHA256.hash(data: try Data(contentsOf: dmg)).map { String(format: "%02x", $0) }.joined()
-            guard digest == sha256.lowercased() else {
-                throw UpdateError(errorDescription: String(localized: "Le fichier téléchargé est endommagé."))
-            }
+        let digest = SHA256.hash(data: try Data(contentsOf: dmg)).map { String(format: "%02x", $0) }.joined()
+        guard digest == sha256.lowercased() else {
+            throw UpdateError(errorDescription: String(localized: "Le fichier téléchargé est endommagé."))
         }
         let mount = fm.temporaryDirectory.appendingPathComponent("explorateur-maj-\(UUID().uuidString.prefix(8))", isDirectory: true)
         try fm.createDirectory(at: mount, withIntermediateDirectories: true)
@@ -189,6 +209,9 @@ final class Updater: ObservableObject {
               bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
               bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version else {
             throw UpdateError(errorDescription: String(localized: "Le fichier téléchargé n'est pas la bonne version d'Explorateur."))
+        }
+        guard run("/usr/bin/codesign", ["--verify", "--deep", "--strict", newApp.path]) else {
+            throw UpdateError(errorDescription: String(localized: "Le fichier téléchargé est endommagé."))
         }
         let current = Bundle.main.bundleURL
         let staged = current.deletingLastPathComponent().appendingPathComponent(".Explorateur-\(version)-\(UUID().uuidString.prefix(8)).app")

@@ -1,0 +1,44 @@
+name: Proposer un thème / Submit a theme
+description: Ajouter votre thème, gratuit ou payant, à la galerie. / Add your free or paid theme to the gallery.
+labels: [theme]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Créez votre thème sur https://explorateur.andreparent.com/themes, puis collez ici le contenu du fichier. Ce ticket est **public**.
+        **Thème payant :** ne collez pas le fichier au complet si vous voulez en garder des parties (ex. `symbols`) ; les couleurs servent à l'aperçu.
+
+        Create your theme at https://explorateur.andreparent.com/en/themes, then paste the file's content here. This issue is **public**.
+        **Paid theme:** leave out any parts you want to keep for buyers (e.g. `symbols`); the colors are used for the preview.
+  - type: dropdown
+    id: type
+    attributes:
+      label: Gratuit ou payant ? / Free or paid?
+      options: ["Gratuit / Free", "Payant, vendu sur ma boutique / Paid, sold on my own shop"]
+    validations: { required: true }
+  - type: textarea
+    id: fichier
+    attributes:
+      label: Contenu du fichier .explorateurtheme / Content of the .explorateurtheme file
+      render: json
+    validations: { required: true }
+  - type: input
+    id: prix
+    attributes:
+      label: Prix et devise (si payant) / Price and currency (if paid)
+      placeholder: 4 $ US
+  - type: input
+    id: lien
+    attributes:
+      label: Lien d'achat https (si payant) / https purchase link (if paid)
+  - type: checkboxes
+    id: regles
+    attributes:
+      label: Règles / Rules
+      options:
+        - label: Ce thème est mon œuvre et n'utilise ni logo ni marque de quelqu'un d'autre. / This theme is my own work and uses no one else's logo or trademark.
+          required: true
+        - label: J'accepte qu'il soit affiché dans la galerie et qu'il puisse en être retiré. / I agree that it may be shown in the gallery, and removed from it.
+          required: true
+        - label: "Si gratuit : tout le monde peut l'utiliser et le partager gratuitement. Si payant : je suis le vendeur (paiement, taxes, remboursements, soutien). / If free: anyone may use and share it for free. If paid: I am the seller (payment, taxes, refunds, support)."
+          required: true

@@ -21,13 +21,16 @@ App native écrite en Swift / SwiftUI, aucune dépendance.
 - **Avancement des copies** : pourcentage, temps restant et bouton Annuler dès qu'une copie ou un déplacement dure un peu.
 - **Fichier déjà présent** : Remplacer, Renommer, Ignorer ou Annuler, avec « Faire de même » pour les suivants. Un élément remplacé va à la corbeille, il n'est jamais supprimé définitivement.
 - **Accès rapide modifiable** (épingler, retirer, réordonner) et section **Stockage en ligne**.
-- **Thèmes** (Affichage → Thème) : Automatique (macOS), **Aurore** (sombre, icônes au trait, volet à droite et commandes en bas) et **Sable** (clair, icônes papier, volet sur toute la hauteur).
-- **Mises à jour en un clic** : l'app consulte GitHub au lancement puis une fois par jour ; une pastille discrète apparaît en bas des fenêtres, sans fenêtre qui surgit.
+- **Thèmes** (Affichage → Thème) : Automatique (macOS), **Aurore** (sombre, icônes au trait, volet à droite et commandes en bas) et **Sable** (clair, icônes papier, volet sur toute la hauteur). On peut en installer d'autres depuis la [galerie](https://explorateur.andreparent.com/themes) ou fabriquer le sien : voir [themes/](themes/README.md).
+- **Raccourcis modifiables** (Explorateur → Raccourcis clavier…, ⌘,) : changer, ajouter ou retirer les raccourcis de chaque action, y compris le raccourci global.
+- **Mises à jour en un clic** : l'app consulte GitHub au lancement puis une fois par jour ; une pastille discrète apparaît en bas des fenêtres, sans fenêtre qui surgit. Chaque mise à jour est signée (Ed25519) et vérifiée avant d'être installée.
 - Onglets (⌘T), éléments masqués (⇧⌘.), actualisation automatique quand le dossier change.
 - **20 langues** : français (langue d'origine), anglais, chinois simplifié, hindi, espagnol, arabe (interface inversée de droite à gauche), bengali, portugais (Brésil), russe, indonésien, ourdou, allemand, japonais, marathi, vietnamien, télougou, turc, tamoul, coréen et italien. L'app suit la langue du Mac ; on peut la forcer par app dans Réglages Système → Général → Langue et région → Applications.
 - Reste dans la barre des menus quand toutes les fenêtres sont fermées, pour que ⌘E fonctionne toujours. Démarre automatiquement à l'ouverture de session (désactivable).
 
 ## Raccourcis
+
+Raccourcis d'origine ; tous se changent dans Explorateur → Raccourcis clavier….
 
 | Windows | Mac (cette app) | Action |
 |---|---|---|
@@ -108,6 +111,11 @@ swift tools/license.swift make "Nom du client" "courriel@client.com"
 ```
 
 La clé privée est dans `~/.config/explorateur/licence-privee.key` (jamais dans le dépôt).
+
+### Pour l'éditeur : signer une version
+
+`./build.sh --release` écrit aussi `build/Explorateur.dmg.sig`. Publiez les **deux** fichiers : sans la signature, l'app ignore la mise à jour.
+La clé privée est dans `~/.config/explorateur/mises-a-jour-privee.key` (jamais dans le dépôt). Gardez-en une copie : elle ne peut pas être remplacée.
 **Sauvegardez-la** : sans elle, impossible de produire de nouvelles clés valides.
 La page « Acheter une licence » se règle avec la clé `ExplorateurPurchaseURL` de `Info.plist`.
 

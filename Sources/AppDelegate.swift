@@ -122,21 +122,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     private var controllers: [ExplorerWindowController] = []
     private var statusItem: NSStatusItem?
-    private var hotKeyRef: EventHotKeyRef?
+    private var hotKeyRefs: [EventHotKeyRef] = []
+    private var statusNewWindow: NSMenuItem?
+    private var quitItems: [NSMenuItem] = []
+    private let themeMenu = NSMenu()
     private var cascadePoint = NSPoint.zero
     private var loginMenuItem: NSMenuItem?
     private var licenseStatusItem: NSMenuItem?
     private var updateMenuItem: NSMenuItem?
-
-    /// Tag des éléments de menu à touche simple (Entrée, ⌫, ⌦, ⌥←…) : désactivés pendant la saisie de texte
-    private let plainKeyTag = 1
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         AppDelegate.shared = self
         ThemeStore.shared.apply()
         NSApp.mainMenu = buildMainMenu()
         setupStatusItem()
-        registerHotKey()
+        setupShortcuts()
         LoginItem.configureOnLaunch()
         _ = Licensing.shared // démarre le compteur d'essai au premier lancement
         Updater.shared.start()
@@ -157,10 +157,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         for url in urls {
             // Lien de parrainage : explorateur://parrain/CODE
             if url.scheme == "explorateur" {
+                if url.host == "theme" { ThemeStore.shared.installFromGallery(url.lastPathComponent); continue }
                 if url.host == "parrain" { Licensing.shared.setReferrer(url.lastPathComponent) }
                 Licensing.shared.showLicenseWindow()
                 continue
             }
+            if url.pathExtension.lowercased() == ThemeFile.ext { ThemeStore.shared.install(from: url); continue }
             var isDir: ObjCBool = false
             if FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), isDir.boolValue {
                 openWindow(at: url)
@@ -226,21 +228,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
     // MARK: Raccourci global ⌘E (= touche Windows + E sur un clavier PC)
 
-    private func registerHotKey() {
+    private func setupShortcuts() {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         InstallEventHandler(GetApplicationEventTarget(), { _, _, _ -> OSStatus in
             Task { @MainActor in AppDelegate.shared.openWindow() }
             return noErr
         }, 1, &spec, nil, nil)
-        let hotKeyID = EventHotKeyID(signature: OSType(0x4558_5052), id: 1) // 'EXPR'
-        let status = RegisterEventHotKey(UInt32(kVK_ANSI_E), UInt32(cmdKey), hotKeyID,
-                                         GetApplicationEventTarget(), 0, &hotKeyRef)
+        let store = ShortcutStore.shared
+        store.registerGlobal = { [weak self] in self?.registerHotKeys($0) ?? noErr }
+        store.onChange = { [weak self] in self?.refreshShortcutTexts() }
+        store.applyToMenus()
+        let status = registerHotKeys(store.combos(ShortcutStore.globalID))
         if status != noErr {
             let alert = NSAlert()
-            alert.messageText = String(localized: "Le raccourci ⌘E n'a pas pu être enregistré")
+            alert.messageText = String(localized: "Le raccourci \(store.globalDisplay ?? "") n'a pas pu être enregistré")
             alert.informativeText = String(localized: "Une autre application l'utilise peut-être déjà (code \(status)).")
             alert.runModal()
         }
+    }
+
+    private func registerHotKeys(_ combos: [KeyCombo]) -> OSStatus {
+        hotKeyRefs.forEach { UnregisterEventHotKey($0) }
+        hotKeyRefs = []
+        var result = noErr
+        for (i, combo) in combos.enumerated() {
+            guard let code = combo.keyCode else { continue }
+            var ref: EventHotKeyRef?
+            let id = EventHotKeyID(signature: OSType(0x4558_5052), id: UInt32(i + 1)) // 'EXPR'
+            let status = RegisterEventHotKey(UInt32(code), combo.carbonModifiers, id, GetApplicationEventTarget(), 0, &ref)
+            if let ref { hotKeyRefs.append(ref) }
+            if status != noErr, result == noErr { result = status }
+        }
+        return result
+    }
+
+    /// Textes et menus qui citent le raccourci global
+    private func refreshShortcutTexts() {
+        let global = ShortcutStore.shared.combos(ShortcutStore.globalID).first
+        statusNewWindow?.keyEquivalent = global?.key ?? ""
+        statusNewWindow?.keyEquivalentModifierMask = global?.flags ?? []
+        for item in quitItems { item.title = quitTitle }
+    }
+
+    private var quitTitle: String {
+        if let keys = ShortcutStore.shared.globalDisplay { return String(localized: "Quitter complètement (désactive \(keys))") }
+        return String(localized: "Quitter complètement")
+    }
+
+    @objc func showShortcuts(_ sender: Any?) { ShortcutsWindow.shared.show() }
+
+    /// Plus aucune fenêtre d'explorateur : l'app quitte le Dock et reste dans la barre des menus
+    func hideDockIconIfIdle() {
+        if controllers.isEmpty { NSApp.setActivationPolicy(.accessory) }
     }
 
     // MARK: Icône dans la barre des menus
@@ -249,8 +288,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = NSImage(systemSymbolName: "folder.fill", accessibilityDescription: "Explorateur")
         let menu = NSMenu()
-        let newWin = NSMenuItem(title: String(localized: "Nouvelle fenêtre"), action: #selector(hotkeyWindow(_:)), keyEquivalent: "e")
-        newWin.keyEquivalentModifierMask = .command
+        let newWin = NSMenuItem(title: String(localized: "Nouvelle fenêtre"), action: #selector(hotkeyWindow(_:)), keyEquivalent: "")
+        newWin.allowsAutomaticKeyEquivalentLocalization = false
+        statusNewWindow = newWin
         newWin.target = self
         menu.addItem(newWin)
         menu.addItem(.separator())
@@ -261,6 +301,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let lic = NSMenuItem(title: String(localized: "Licence…"), action: #selector(showLicense(_:)), keyEquivalent: "")
         lic.target = self
         menu.addItem(lic)
+        let keys = NSMenuItem(title: String(localized: "Raccourcis clavier…"), action: #selector(showShortcuts(_:)), keyEquivalent: "")
+        keys.target = self
+        menu.addItem(keys)
         let update = NSMenuItem(title: "", action: #selector(installUpdate(_:)), keyEquivalent: "")
         update.target = self
         update.isHidden = true
@@ -272,15 +315,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         menu.addItem(login)
         loginMenuItem = login
         menu.addItem(.separator())
-        let quit = NSMenuItem(title: String(localized: "Quitter complètement (désactive ⌘E)"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let quit = NSMenuItem(title: quitTitle, action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         menu.addItem(quit)
+        quitItems.append(quit)
         menu.delegate = self
         menu.autoenablesItems = false
         item.menu = menu
         statusItem = item
     }
 
+    /// Le sous-menu Thème suit les thèmes installés
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        guard menu === themeMenu else { return }
+        let store = ThemeStore.shared
+        func add(_ title: String, _ action: Selector, _ id: String? = nil) {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = id
+            menu.addItem(item)
+        }
+        menu.removeAllItems()
+        Theme.builtIn.forEach { add($0.title, #selector(chooseTheme(_:)), $0.id) }
+        if !store.installed.isEmpty { menu.addItem(.separator()) }
+        store.installed.forEach { add($0.title, #selector(chooseTheme(_:)), $0.id) }
+        menu.addItem(.separator())
+        add(String(localized: "Trouver ou créer des thèmes…"), #selector(findThemes(_:)))
+        add(String(localized: "Installer un thème…"), #selector(installTheme(_:)))
+        add(String(localized: "Enregistrer ce thème pour le modifier…"), #selector(createTheme(_:)))
+        if !store.theme.isBuiltIn { add(String(localized: "Retirer « \(store.theme.name) »"), #selector(removeTheme(_:))) }
+    }
+
+    @objc func findThemes(_ sender: Any?) { ThemeStore.shared.openGallery() }
+    @objc func installTheme(_ sender: Any?) { ThemeStore.shared.chooseFile() }
+    @objc func createTheme(_ sender: Any?) { ThemeStore.shared.createFromCurrent() }
+    @objc func removeTheme(_ sender: Any?) { ThemeStore.shared.removeCurrent() }
+
     func menuWillOpen(_ menu: NSMenu) {
+        guard menu !== themeMenu else { return }
         licenseStatusItem?.title = Licensing.shared.statusText
         if let r = Updater.shared.available {
             updateMenuItem?.title = String(localized: "Installer la mise à jour \(r.version)…")
@@ -319,17 +390,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
 
         @discardableResult
         func add(_ menu: NSMenu, _ title: LocalizedStringResource, _ action: Selector?, _ key: String = "",
-                 _ mods: NSEvent.ModifierFlags = .command, plain: Bool = false, hidden: Bool = false,
-                 target: AnyObject? = nil) -> NSMenuItem {
-            let item = NSMenuItem(title: String(localized: title), action: action, keyEquivalent: key)
-            item.keyEquivalentModifierMask = mods
+                 _ mods: NSEvent.ModifierFlags = .command, also: [KeyCombo] = [], plain: Bool = false,
+                 id: String? = nil, target: AnyObject? = nil) -> NSMenuItem {
+            // Les raccourcis sont posés ensuite par ShortcutStore.applyToMenus, selon les réglages
+            let item = NSMenuItem(title: String(localized: title), action: action, keyEquivalent: "")
             item.target = target ?? self
-            if plain { item.tag = plainKeyTag }
-            if hidden {
-                item.isHidden = true
-                item.allowsKeyEquivalentWhenHidden = true
-            }
             menu.addItem(item)
+            if let action {
+                ShortcutStore.shared.declare(ShortcutAction(
+                    id: id ?? NSStringFromSelector(action), section: menu.title,
+                    defaults: (key.isEmpty ? [] : [KeyCombo(key, mods)]) + also, plain: plain, item: item))
+            }
             return item
         }
 
@@ -341,6 +412,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let appMenu = submenu("Explorateur")
         add(appMenu, "À propos d'Explorateur", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), target: NSApp)
         add(appMenu, "Licence…", #selector(showLicense(_:)))
+        add(appMenu, "Raccourcis clavier…", #selector(showShortcuts(_:)), ",")
         add(appMenu, "Rechercher les mises à jour…", #selector(checkForUpdates(_:)))
         appMenu.addItem(.separator())
         let login = add(appMenu, "Ouvrir à l'ouverture de session", #selector(toggleLoginFromMenu(_:)))
@@ -349,7 +421,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(appMenu, "Masquer Explorateur", #selector(NSApplication.hide(_:)), "h", target: NSApp)
         appMenu.addItem(.separator())
         add(appMenu, "Fermer toutes les fenêtres", #selector(closeAll(_:)), "q")
-        add(appMenu, "Quitter complètement (désactive ⌘E)", #selector(NSApplication.terminate(_:)), "q", [.command, .option], target: NSApp)
+        quitItems.append(add(appMenu, "Quitter complètement", #selector(NSApplication.terminate(_:)), "q", [.command, .option], target: NSApp))
 
         // Fichier
         let file = submenu("Fichier")
@@ -357,16 +429,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(file, "Nouvel onglet", #selector(newTab(_:)), "t")
         add(file, "Nouveau dossier", #selector(newFolder(_:)), "n", [.command, .shift])
         file.addItem(.separator())
-        add(file, "Ouvrir", #selector(openSelection(_:)), "\r", [], plain: true)
-        add(file, "Ouvrir", #selector(openSelection(_:)), fn(NSDownArrowFunctionKey), .command, plain: true, hidden: true)
+        add(file, "Ouvrir", #selector(openSelection(_:)), "\r", [], also: [KeyCombo(fn(NSDownArrowFunctionKey), .command)], plain: true)
         add(file, "Ouvrir dans une nouvelle fenêtre", #selector(openSelectionNewWindow(_:)))
         file.addItem(.separator())
         add(file, "Renommer", #selector(rename(_:)), fn(NSF2FunctionKey), [], plain: true)
         add(file, "Propriétés", #selector(properties(_:)), "i")
         add(file, "Compresser dans un fichier ZIP", #selector(compress(_:)))
         file.addItem(.separator())
-        add(file, "Supprimer", #selector(trash(_:)), fwdDelete, [], plain: true)
-        add(file, "Supprimer", #selector(trash(_:)), backspace, .command, plain: true, hidden: true)
+        add(file, "Supprimer", #selector(trash(_:)), fwdDelete, [], also: [KeyCombo(backspace, .command)], plain: true)
         file.addItem(.separator())
         add(file, "Fermer", #selector(NSWindow.performClose(_:)), "w", target: nil as AnyObject?)
             .target = nil
@@ -391,29 +461,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(view, "Éléments masqués", #selector(toggleHidden(_:)), ".", [.command, .shift])
         view.addItem(.separator())
         let themeItem = add(view, "Thème", nil)
-        let themeMenu = NSMenu(title: themeItem.title)
-        for theme in Theme.allCases {
-            let item = NSMenuItem(title: theme.title, action: #selector(chooseTheme(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = theme.rawValue
-            themeMenu.addItem(item)
-        }
+        themeMenu.title = themeItem.title
+        themeMenu.delegate = self
         themeItem.submenu = themeMenu
         view.addItem(.separator())
-        add(view, "Actualiser", #selector(refresh(_:)), "r")
-        add(view, "Actualiser", #selector(refresh(_:)), fn(NSF5FunctionKey), [], hidden: true)
+        add(view, "Actualiser", #selector(refresh(_:)), "r", also: [KeyCombo(fn(NSF5FunctionKey), [])])
         add(view, "Rechercher", #selector(focusSearch(_:)), "f")
         add(view, "Modifier l'adresse", #selector(editAddress(_:)), "l")
 
         // Aller
         let go = submenu("Aller")
-        add(go, "Précédent", #selector(goBack(_:)), "[")
-        add(go, "Précédent", #selector(goBack(_:)), left, .option, plain: true, hidden: true)
-        add(go, "Précédent", #selector(goBack(_:)), backspace, [], plain: true, hidden: true)
-        add(go, "Suivant", #selector(goForward(_:)), "]")
-        add(go, "Suivant", #selector(goForward(_:)), right, .option, plain: true, hidden: true)
-        add(go, "Dossier parent", #selector(goUp(_:)), up, .option, plain: true)
-        add(go, "Dossier parent", #selector(goUp(_:)), up, .command, plain: true, hidden: true)
+        add(go, "Précédent", #selector(goBack(_:)), "[", also: [KeyCombo(left, .option), KeyCombo(backspace, [])])
+        add(go, "Suivant", #selector(goForward(_:)), "]", also: [KeyCombo(right, .option)])
+        add(go, "Dossier parent", #selector(goUp(_:)), up, .option, also: [KeyCombo(up, .command)], plain: true)
         go.addItem(.separator())
         add(go, "Bureau", #selector(goDesktop(_:)), "d", [.command, .shift])
         add(go, "Téléchargements", #selector(goDownloads(_:)), "l", [.command, .option])
@@ -421,7 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         add(go, "Dossier personnel", #selector(goHome(_:)), "h", [.command, .shift])
         add(go, "Applications", #selector(goApplications(_:)), "a", [.command, .shift])
         go.addItem(.separator())
-        add(go, "Aller au dossier…", #selector(editAddress(_:)), "g", [.command, .shift])
+        add(go, "Aller au dossier…", #selector(editAddress(_:)), "g", [.command, .shift], id: "goToFolder:")
 
         // Fenêtre
         let window = submenu("Fenêtre")
@@ -449,6 +509,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
         let m = activeModel
         let action = item.action
 
+        if item.tag == ShortcutStore.plainTag && editing { return false }
+        if action == #selector(showShortcuts(_:)) { return true }
         if action == #selector(cutAction(_:)) || action == #selector(copyAction(_:)) {
             if editing { return true }
             return !(m?.selection.isEmpty ?? true)
@@ -464,11 +526,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
             return true
         }
         if action == #selector(chooseTheme(_:)) {
-            item.state = item.representedObject as? String == ThemeStore.shared.theme.rawValue ? .on : .off
+            item.state = item.representedObject as? String == ThemeStore.shared.theme.id ? .on : .off
             return true
         }
+        if item.menu === themeMenu { return true }
         guard let m else { return false }
-        if item.tag == plainKeyTag && editing { return false }
 
         switch action {
         case #selector(openSelection(_:)), #selector(trash(_:)), #selector(compress(_:)):
@@ -548,7 +610,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation, 
     @objc func viewIcons(_ sender: Any?) { activeModel?.viewMode = .icons }
     @objc func viewDetails(_ sender: Any?) { activeModel?.viewMode = .details }
     @objc func chooseTheme(_ sender: NSMenuItem) {
-        if let raw = sender.representedObject as? String, let theme = Theme(rawValue: raw) { ThemeStore.shared.theme = theme }
+        if let id = sender.representedObject as? String, let theme = ThemeStore.shared.all.first(where: { $0.id == id }) { ThemeStore.shared.theme = theme }
     }
     @objc func toggleHidden(_ sender: Any?) { activeModel?.showHidden.toggle() }
     @objc func refresh(_ sender: Any?) { activeModel?.reload() }
