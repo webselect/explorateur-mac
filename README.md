@@ -57,6 +57,12 @@ Raccourcis d'origine ; tous se changent dans Explorateur → Raccourcis clavier�
 
 **Télécharger :** [Explorateur.dmg](https://github.com/webselect/explorateur-mac/releases/latest/download/Explorateur.dmg) (macOS 14 ou plus récent, Mac Apple ou Intel). Ouvrez le fichier, glissez Explorateur dans Applications, puis ouvrez-le.
 
+**Ou avec [Homebrew](https://brew.sh) :**
+
+```bash
+brew install --cask webselect/tap/explorateur
+```
+
 L'app n'est pas encore notarisée par Apple : au premier lancement, macOS refuse de l'ouvrir.
 - **macOS 15 et plus récent :** cliquez sur « Terminé », puis allez dans Réglages Système → Confidentialité et sécurité, descendez jusqu'à « Explorateur a été bloqué » et cliquez sur **Ouvrir quand même**.
 - **macOS 14 :** clic droit (ou Contrôle-clic) sur l'app → **Ouvrir**, puis **Ouvrir** encore.
@@ -115,6 +121,7 @@ La clé privée est dans `~/.config/explorateur/licence-privee.key` (jamais dans
 ### Pour l'éditeur : signer une version
 
 `./build.sh --release` écrit aussi `build/Explorateur.dmg.sig`. Publiez les **deux** fichiers : sans la signature, l'app ignore la mise à jour.
+Ensuite, mettez à jour la recette Homebrew : `./update.sh X.Y` dans le dépôt [homebrew-tap](https://github.com/webselect/homebrew-tap).
 La clé privée est dans `~/.config/explorateur/mises-a-jour-privee.key` (jamais dans le dépôt). Gardez-en une copie : elle ne peut pas être remplacée.
 **Sauvegardez-la** : sans elle, impossible de produire de nouvelles clés valides.
 La page « Acheter une licence » se règle avec la clé `ExplorateurPurchaseURL` de `Info.plist`.
